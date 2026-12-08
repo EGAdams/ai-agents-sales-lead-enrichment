@@ -30,7 +30,11 @@ mkdir -p "$app_dir"
 cd "$app_dir"
 if ! node -e 'require("sqlite3"); process.exit(require("n8n/package.json").version === process.argv[1] ? 0 : 1)' "$n8n_version" 2>/dev/null; then
     printf 'Installing n8n and its SQLite driver…\n'
-    npm install --ignore-scripts=false --allow-scripts=sqlite3 --foreground-scripts \
+    if [[ ! -f package.json ]]; then
+        npm init --yes >/dev/null
+    fi
+    npm pkg set 'allowScripts.sqlite3=true' --json
+    npm install --ignore-scripts=false --foreground-scripts \
         "n8n@$n8n_version" sqlite3@5.1.7
     node -e 'require("sqlite3"); console.log("SQLite driver loaded")'
 fi
