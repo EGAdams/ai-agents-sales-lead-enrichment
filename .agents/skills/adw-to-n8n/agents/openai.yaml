@@ -1,0 +1,4 @@
+interface:
+  display_name: "ADW to n8n"
+  short_description: "Convert and debug ADW workflows in n8n"
+  default_prompt: "Use $adw-to-n8n to represent this ADW in n8n and reuse its existing phase code."

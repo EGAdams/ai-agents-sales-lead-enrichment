@@ -1,0 +1,11 @@
+[Unit]
+Description=Receipt Address ADW phases for n8n
+
+[Service]
+ExecStart=%h/.local/share/lead-enrichment-n8n/adw-venv/bin/python %h/ai-agents-sales-lead-enrichment/n8n/adw_receipt_address.py --adw-root %h/agent_blocks/adws
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=default.target

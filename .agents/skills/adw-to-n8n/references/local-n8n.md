@@ -1,0 +1,9 @@
+# Local n8n setup and examples
+
+Verify these paths and services against the running setup before using them.
+
+- The ADWs are under `~/agent_blocks/adws/`. Many entry points import phase implementations from `adw_modules/`. Keep their package imports and Python dependencies intact.
+- The demo artifacts live under `~/ai-agents-sales-lead-enrichment/n8n/`. `adw-hello-world.json` illustrates the one-phase shape. `adw-receipt-address.json` calls the existing `extract_address` and `finalize` functions through `adw_receipt_address.py`. The corresponding user systemd unit runs the adapter on loopback. The demo starts with sample OCR text and routes ambiguous results to review.
+- The live editor has been served at `http://100.100.229.107:5678/home/workflows` by `lead-enrichment-n8n.service`. Inspect the service configuration and verify the listener. An exported file or isolated CLI import will not appear in that editor.
+- For an HTTP adapter, test from the n8n host and use its address as seen by the n8n process. On this host n8n and the receipt adapter share the host network, so the HTTP Request node can call `127.0.0.1:5681`. Check `systemctl --user status` and `journalctl --user -u` for the adapter unit when requests fail.
+- To test with the installed n8n CLI, use the bundled Node runtime and prepend its bin directory to the child process PATH. Use a temporary `N8N_USER_FOLDER` and a free `N8N_RUNNERS_BROKER_PORT` for isolated runs. Import the fixture workflow first, then use `execute --id=<workflow-id> --rawOutput` and inspect execution data. For live import, use the verified live instance settings and `import:workflow --input=<file> --projectId=<project-id>`. Verify the project assignment and workflow ID after import. Preserve credentials and existing workflows, and keep service environment values out of command output.

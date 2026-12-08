@@ -1,0 +1,214 @@
+{
+  "name": "ADW Receipt Address",
+  "nodes": [
+    {
+      "name": "Start Run",
+      "id": "cea94bc7-6ada-4e33-9505-24a064bcf477",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Sample OCR Text",
+      "id": "54a45878-e171-4cee-83d8-f78680be986d",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"text\": \"DEMO MARKET\\n123 Example St\\nGRAND RAPIDS MI\\nTOTAL 12.50\"\n}",
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "notes": "Add a second street-address line to try the review branch.",
+      "notesInFlow": true
+    },
+    {
+      "name": "extract_address",
+      "id": "a1a7c2a2-35d2-4165-b38c-8b1f76893631",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5681/extract-address",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text }) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "notes": "Calls the original ADW Python function.",
+      "notesInFlow": true
+    },
+    {
+      "name": "finalize",
+      "id": "9e0bb842-cde4-4b22-a6a2-be6dedb934f8",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5681/finalize",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "notes": "Calls the original ADW Python function in OCR-only mode.",
+      "notesInFlow": true
+    },
+    {
+      "name": "Address Found?",
+      "id": "024bdd99-4727-42e0-a1dc-820bb0e8000e",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "019554e8-9c38-4bda-b049-4a7998c3d051",
+              "leftValue": "={{ $json.address }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Address Found",
+      "id": "62f7a5ba-8d8f-43be-aaba-dc4de3969317",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        -100
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"address_found\"}",
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Needs Review",
+      "id": "38e414e5-279d-4be0-8974-afbf4958ef77",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"needs_review\"}",
+        "includeOtherFields": true,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Start Run": {
+      "main": [
+        [
+          {
+            "node": "Sample OCR Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample OCR Text": {
+      "main": [
+        [
+          {
+            "node": "extract_address",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "extract_address": {
+      "main": [
+        [
+          {
+            "node": "finalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "finalize": {
+      "main": [
+        [
+          {
+            "node": "Address Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Address Found?": {
+      "main": [
+        [
+          {
+            "node": "Address Found",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

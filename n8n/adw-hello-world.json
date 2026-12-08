@@ -1,0 +1,45 @@
+{
+  "name": "ADW Hello World",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "cc1c6c21-13b3-4238-9ace-0194bd875b27",
+      "name": "Start Run",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"ok\": true,\n  \"line\": \"Hello World\",\n  \"data\": {\n    \"greeting\": \"Hello World\"\n  }\n}",
+        "options": {}
+      },
+      "id": "3ba8378c-af82-4b16-afe4-084ba399be87",
+      "name": "hello_world",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [240, 0],
+      "notes": "This Edit Fields node implements the single code phase in agent_blocks/adws/adw_op_hello_world.py. Its output item matches the ADW's --json-out result."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Start Run": {
+      "main": [
+        [
+          {
+            "node": "hello_world",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
