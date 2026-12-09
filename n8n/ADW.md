@@ -21,3 +21,41 @@ systemctl --user enable --now adw-receipt-address.service
 Run the workflow manually with the included sample OCR text. View adapter logs with `journalctl --user -u adw-receipt-address.service`.
 
 After pulling changes, restart the adapter service to load Python updates. If the service unit changed, copy it again and reload systemd before restarting. Apply changes from the workflow exports to the corresponding workflows in the n8n editor. Git updates the files on disk, while n8n stores its workflows in its database.
+
+## Cashy Bank of America login (BATI)
+
+`cashy-bofa-login.json` runs Cashy's sign-in steps for Bank of America. Its HTTP nodes call `adw_cashy_login.py` on `127.0.0.1:5682`, which runs Cashy's own ADWs (`adw_cashy_open_bank.py`, `adw_cashy_click_login.py`, `adw_cashy_logged_in.py`) from `~/agent_blocks/adws`. Each step keeps its ADW id and run record. n8n, the adapter, and the Chrome that Cashy drives must all be on the same machine.
+
+| Node | What happens |
+| --- | --- |
+| `open_bank` | Opens the Bank of America sign-in page. Cashy presses Log In only when Chrome's password manager has already filled the form. |
+| `After open_bank` | `ready` goes to **Signed In**, `awaiting_user_login` goes to `click_login`, and anything else goes to **Login Failed**. |
+| `click_login` | Presses Log In again, or hands the sign-in to the person. |
+| `Wait for Person` | The person finishes signing in, including any code or phone check, then submits the form. The wait ends after 10 minutes. |
+| `logged_in` | Cashy checks the page before believing the person. |
+
+Nobody types, reads, or stores a password or code. The adapter fixes the bank to Bank of America and sends `--actor n8n`, so nothing from n8n can approve a payment or transfer. Cashy drops private page values except the `sign_in` status word.
+
+### Setup on BATI
+
+Cashy drives BATI's everyday Chrome (Windows user `NewUser`) through the relay on `127.0.0.1:9223`, the same way she does on R46. She never starts a separate debug Chrome. BATI runs Windows 10, which can't use R46's mirrored WSL networking, so the relay reaches Chrome through a Windows Python pipe (`~/agent_blocks/adws/chrome_relay/windows_loopback.py`). No Windows port, firewall, or networking setting changes.
+
+1. In BATI's everyday Chrome, open `chrome://inspect/#remote-debugging` and turn remote debugging on. This is needed once.
+2. The first time Cashy connects after each Chrome start, Chrome shows an **Allow** box. Click it.
+3. These user units run on BATI:
+
+| Unit | Source | Port |
+| --- | --- | --- |
+| `everyday-chrome-relay.service` | `~/agent_blocks/agent_bridge/systemd/everyday-chrome-relay-bati.service` | 9223 |
+| `adw-cashy-login.service` | `n8n/adw-cashy-login.service` | 5682 |
+| `adw-n8n.service` | `n8n/adw-n8n.service` (Node 26 from nvm) | 5678 |
+
+To install or update a unit:
+
+```bash
+cp ~/ai-agents-sales-lead-enrichment/n8n/adw-cashy-login.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now adw-cashy-login.service
+```
+
+`curl -s 127.0.0.1:9223/json/version` shows `"Relay-Connected"`. View logs with `journalctl --user -u <unit> -n 50 --no-pager`. On R46, the adapter uses the same port, 9223.

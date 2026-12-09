@@ -1,0 +1,15 @@
+[Unit]
+Description=Cashy Bank of America sign-in steps for n8n (127.0.0.1:5682)
+
+[Service]
+ExecStart=%h/agent_blocks/lancedb_memory/.venv/bin/python %h/ai-agents-sales-lead-enrichment/n8n/adw_cashy_login.py --agent-blocks %h/agent_blocks --python %h/agent_blocks/lancedb_memory/.venv/bin/python --chrome-port 9223
+# Port 9223 is the everyday Chrome relay (everyday-chrome-relay.service), as on R46; Cashy never starts a debug
+# Chrome there. Windows interop on PATH, as in Cashy's own unit: raising Chrome's window goes through powershell.exe.
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/mnt/c/Windows/system32:/mnt/c/Windows:/mnt/c/Windows/System32/Wbem:/mnt/c/Windows/System32/WindowsPowerShell/v1.0
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=default.target

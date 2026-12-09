@@ -1,0 +1,613 @@
+{
+  "name": "Cashy Bank of America Login (BATI)",
+  "nodes": [
+    {
+      "name": "Start Login",
+      "id": "6d786684-ac89-44d1-aa4e-1a20c0a91e59",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Login Request",
+      "id": "a029c782-90f7-4257-8e06-6b0e2ae6ee72",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"session\": \"bati-bofa\"\n}",
+        "includeOtherFields": false,
+        "options": {}
+      },
+      "notes": "Cashy's session on BATI. The adapter fixes the bank to Bank of America.",
+      "notesInFlow": true
+    },
+    {
+      "name": "open_bank",
+      "id": "b775b047-1abf-4ef6-9a62-de8c767f7218",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/open-bank",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
+        "options": {
+          "timeout": 160000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "notes": "Opens the Bank of America sign-in page. Cashy presses Log In only if Chrome filled the form.",
+      "notesInFlow": true
+    },
+    {
+      "name": "After open_bank",
+      "id": "de757516-8ed7-498d-bd1f-c895e716f2c9",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dc8cc153-0350-4191-bad4-a968964bd7b4",
+                    "leftValue": "={{ $json.state }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "ready"
+                  },
+                  {
+                    "id": "a0e02cbe-af75-42e2-bbe7-52e4f96fe9b7",
+                    "leftValue": "={{ $json.ok }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "signed in"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b667be23-63bb-40e2-b78a-6c1a385bce38",
+                    "leftValue": "={{ $json.state }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "awaiting_user_login"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sign-in form"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "failed"
+        }
+      }
+    },
+    {
+      "name": "click_login",
+      "id": "6f8346c1-30ea-408e-bc84-f5eb87b8fdb0",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/click-login",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
+        "options": {
+          "timeout": 160000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "notes": "Presses Log In again, or hands the sign-in to the person. Nothing is typed.",
+      "notesInFlow": true
+    },
+    {
+      "name": "After click_login",
+      "id": "c30a9202-48bb-4d1a-9196-05685cec6749",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1120,
+        60
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dc8cc153-0350-4191-bad4-a968964bd7b4",
+                    "leftValue": "={{ $json.state }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "ready"
+                  },
+                  {
+                    "id": "a0e02cbe-af75-42e2-bbe7-52e4f96fe9b7",
+                    "leftValue": "={{ $json.ok }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "signed in"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b667be23-63bb-40e2-b78a-6c1a385bce38",
+                    "leftValue": "={{ $json.state }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "awaiting_user_login"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "person signs in"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "failed"
+        }
+      }
+    },
+    {
+      "name": "Wait for Person",
+      "id": "1c559f0e-a1fe-4d42-86e6-a21862f82725",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        160
+      ],
+      "webhookId": "1b77392c-9281-4c8e-b867-5b612675c8e4",
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Sign in to Bank of America on BATI",
+        "formDescription": "Finish signing in in Chrome on BATI (password, code or phone check). Cashy does not see what you type. Then tell her here.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Signed in?",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "I'm signed in"
+                  },
+                  {
+                    "option": "Stop for now"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 10,
+        "resumeUnit": "minutes",
+        "options": {}
+      },
+      "notes": "Open the form link, sign in in Chrome, then submit. Gives up after 10 minutes.",
+      "notesInFlow": true
+    },
+    {
+      "name": "Person Says Signed In?",
+      "id": "3bdc3a66-0169-4d76-996d-0a0d707db13e",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1580,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "19928d76-2eaf-46e4-bc9f-263c04ec7ab7",
+              "leftValue": "={{ $json['Signed in?'] }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "I'm signed in"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "logged_in",
+      "id": "b05876f8-f7ad-4966-b708-aaf1b01ac4e3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/logged-in",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
+        "options": {
+          "timeout": 160000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "notes": "Cashy checks the page before believing the person.",
+      "notesInFlow": true
+    },
+    {
+      "name": "Cashy Confirms?",
+      "id": "4ee13693-2009-46e4-8e83-727379a284c3",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2020,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "dc8cc153-0350-4191-bad4-a968964bd7b4",
+              "leftValue": "={{ $json.state }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "ready"
+            },
+            {
+              "id": "a0e02cbe-af75-42e2-bbe7-52e4f96fe9b7",
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Signed In",
+      "id": "af8bf8f0-2960-4d53-9da7-20d5b1b45e67",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2260,
+        -120
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"signed_in\"}",
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Login Failed",
+      "id": "8004382b-5702-4758-82d0-f3f3eef39f05",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2260,
+        360
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"login_failed\"}",
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Still Signing In",
+      "id": "b7400639-3f6d-4f17-b2ad-c90f051991f5",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2260,
+        200
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"still_signing_in\"}",
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "name": "Login Not Finished",
+      "id": "430ddbd4-d1ea-4335-8617-b8643f7b395c",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2260,
+        460
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"not_finished\"}",
+        "includeOtherFields": true,
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Start Login": {
+      "main": [
+        [
+          {
+            "node": "Login Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Login Request": {
+      "main": [
+        [
+          {
+            "node": "open_bank",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "open_bank": {
+      "main": [
+        [
+          {
+            "node": "After open_bank",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "After open_bank": {
+      "main": [
+        [
+          {
+            "node": "Signed In",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "click_login",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Login Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "click_login": {
+      "main": [
+        [
+          {
+            "node": "After click_login",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "After click_login": {
+      "main": [
+        [
+          {
+            "node": "Signed In",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for Person",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Login Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Person": {
+      "main": [
+        [
+          {
+            "node": "Person Says Signed In?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Person Says Signed In?": {
+      "main": [
+        [
+          {
+            "node": "logged_in",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Login Not Finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "logged_in": {
+      "main": [
+        [
+          {
+            "node": "Cashy Confirms?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cashy Confirms?": {
+      "main": [
+        [
+          {
+            "node": "Signed In",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Still Signing In",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
