@@ -35,9 +35,10 @@ After pulling changes, restart the adapter service to load Python updates. If th
 | `Chrome Allowed?` | Connected goes to `open_bank`; anything else goes to **Login Failed** with Cashy's message. |
 | `open_bank` | Opens the Bank of America sign-in page. Cashy presses Log In only when Chrome's password manager has already filled the form. |
 | `After open_bank` | `ready` goes to **Signed In**, `awaiting_user_login` with `ok` true goes to `click_login`, and anything else goes to **Login Failed**. A failed step (`ok` false) never reaches the person's form, whatever its `state` says. |
-| `click_login` | Presses Log In again, or hands the sign-in to the person. `After click_login` also needs `ok` true before **Wait for Person**. |
-| `Wait for Person` | The person finishes signing in, including any code or phone check, then submits the form. The wait ends after 10 minutes. |
-| `logged_in` | Cashy checks the page before believing the person. |
+| `click_login` | Presses Log In again, or hands the sign-in to the person. `After click_login` also needs `ok` true before `wait_signed_in`. |
+| `wait_signed_in` | The person finishes signing in in Chrome, including any code or phone check; nobody submits a form. Cashy listens to the bank tab's own page events over the DevTools websocket (through the relay) and reads the page the moment it changes, again a second later, and every 5 seconds when it is quiet. She answers `signed_in` only when the page shows a sign-out link; a password field or an unreadable page keeps her listening. If the tab closes she follows the bank tab still open. The wait ends after 10 minutes with `timed_out`. |
+| `Signed In Seen?` | `ok` true and `signed_in` goes to `logged_in`; `timed_out` or a failure goes to **Login Not Finished**. |
+| `logged_in` | Cashy checks the page again with her own ADW and records the sign-in. |
 
 Nobody types, reads, or stores a password or code. The adapter fixes the bank to Bank of America and sends `--actor n8n`, so nothing from n8n can approve a payment or transfer. Cashy drops private page values except the `sign_in` status word.
 

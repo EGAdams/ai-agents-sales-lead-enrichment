@@ -261,44 +261,30 @@
     },
     {
       "parameters": {
-        "resume": "form",
-        "formTitle": "Sign in to Bank of America on BATI",
-        "formDescription": "Finish signing in in Chrome on BATI (password, code or phone check). Cashy does not see what you type. Then tell her here.",
-        "formFields": {
-          "values": [
-            {
-              "fieldLabel": "Signed in?",
-              "fieldType": "dropdown",
-              "fieldOptions": {
-                "values": [
-                  {
-                    "option": "I'm signed in"
-                  },
-                  {
-                    "option": "Stop for now"
-                  }
-                ]
-              },
-              "requiredField": true
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/wait-signed-in",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
             }
-          ]
-        },
-        "limitWaitTime": true,
-        "resumeAmount": 10,
-        "resumeUnit": "minutes",
-        "options": {}
+          },
+          "timeout": 660000
+        }
       },
-      "name": "Wait for Person",
-      "id": "1c559f0e-a1fe-4d42-86e6-a21862f82725",
-      "type": "n8n-nodes-base.wait",
-      "typeVersion": 1.1,
+      "name": "wait_signed_in",
+      "id": "f92f1bc4-ad6b-4c8e-82bb-07bf9f5d4a61",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         784,
         144
       ],
-      "webhookId": "1b77392c-9281-4c8e-b867-5b612675c8e4",
       "notesInFlow": true,
-      "notes": "Open the form link, sign in in Chrome, then submit. Gives up after 10 minutes."
+      "notes": "Cashy listens to the bank tab's page events and answers the moment she sees you signed in. Gives up after 10 minutes."
     },
     {
       "parameters": {
@@ -311,27 +297,39 @@
           },
           "conditions": [
             {
-              "id": "19928d76-2eaf-46e4-bc9f-263c04ec7ab7",
-              "leftValue": "={{ $json['Signed in?'] }}",
+              "id": "869a7eb1-bcc2-44b6-82eb-7a97712cd338",
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            },
+            {
+              "id": "314495e9-1d4c-48f3-a73f-fb43dc63ace4",
+              "leftValue": "={{ $json.state }}",
               "operator": {
                 "type": "string",
                 "operation": "equals"
               },
-              "rightValue": "I'm signed in"
+              "rightValue": "signed_in"
             }
           ],
           "combinator": "and"
         },
         "options": {}
       },
-      "name": "Person Says Signed In?",
-      "id": "3bdc3a66-0169-4d76-996d-0a0d707db13e",
+      "name": "Signed In Seen?",
+      "id": "7de76e06-aea2-4b5c-8782-8beceb49ddb6",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
         1088,
         48
-      ]
+      ],
+      "notesInFlow": true,
+      "notes": "Seen: Cashy confirms. Timed out or failed: not finished."
     },
     {
       "parameters": {
@@ -831,7 +829,7 @@
         ],
         [
           {
-            "node": "Wait for Person",
+            "node": "wait_signed_in",
             "type": "main",
             "index": 0
           }
@@ -845,18 +843,18 @@
         ]
       ]
     },
-    "Wait for Person": {
+    "wait_signed_in": {
       "main": [
         [
           {
-            "node": "Person Says Signed In?",
+            "node": "Signed In Seen?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Person Says Signed In?": {
+    "Signed In Seen?": {
       "main": [
         [
           {

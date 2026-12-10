@@ -10,6 +10,10 @@ ADW id and run record. The adapter adds no browser logic of its own:
     POST /open-bank     adw_cashy_open_bank.py   open the sign-in page; Cashy presses Log In only on a
                                                  form Chrome's password manager already filled
     POST /click-login   adw_cashy_click_login.py press Log In again, or hand the sign-in to the person
+    POST /wait-signed-in (Chrome's own events)   listen to the bank tab's page events over its DevTools
+                                                 websocket and answer the moment Cashy's page reader sees
+                                                 the person signed in (up to 10 minutes); n8n then asks
+                                                 /logged-in, so Cashy confirms and records it as usual
     POST /logged-in     adw_cashy_logged_in.py   the person says they are in; Cashy checks the page
     POST /status        adw_cashy_status.py      where the session rests
 
@@ -26,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -47,12 +52,13 @@ STEPS = {
 }
 CHROME_STEP = "/chrome"
 ALLOW_STEP = "/allow-chrome"
+WATCH_STEP = "/wait-signed-in"
 # Presses Chrome's "Allow remote debugging?" box through the Windows desktop. Despite the name it
 # serves any machine whose relay listens on 127.0.0.1:9223, as BATI's and R46's do.
 ALLOW_ADW = "adw_r46_chrome_allow.py"
 APPROVER = "the person, through the n8n form"
 BODY_KEYS = {**{path: {"session"} for path in STEPS}, CHROME_STEP: {"session"},
-             ALLOW_STEP: {"session", "said"}}
+             WATCH_STEP: {"session"}, ALLOW_STEP: {"session", "said"}}
 MAX_SAID = 200
 CHROME_WAIT_SECONDS = 30
 # The one `private` key a sign-in step sets: a status word, never a value from the page.
@@ -137,6 +143,221 @@ class ChromeRelay:
             return reply.read()
 
 
+class TabGone(Exception):
+    """The bank tab closed, or its DevTools websocket dropped."""
+
+
+class BankTab:
+    """One bank tab over its own DevTools websocket, through the relay.
+
+    Chrome pushes this tab's page events down the socket the moment they happen; `next_event`
+    hands them over one at a time. `current_url`, `title` and `interactive_elements` are the three
+    things Cashy's page reader reads, so Cashy's own reader judges the page.
+    """
+
+    def __init__(self, socket_: Any, interactive_js: str, summary: Any) -> None:
+        self.ws = socket_
+        self.interactive_js = interactive_js
+        self.summary = summary
+        self.sent = 0
+        self.queued: list[dict[str, Any]] = []
+
+    def call(self, method: str, params: dict[str, Any] | None = None, seconds: float = 10.0) -> dict[str, Any]:
+        self.sent += 1
+        wanted = self.sent
+        self.ws.send_text(json.dumps({"id": wanted, "method": method, "params": params or {}}))
+        deadline = time.monotonic() + seconds
+        while True:
+            message = self._receive(deadline - time.monotonic())
+            if message is None:
+                raise TabGone(f"Chrome did not answer {method} within {round(seconds)}s")
+            if message.get("id") == wanted:
+                if "error" in message:
+                    raise ValueError(f"{method}: {message['error'].get('message', message['error'])}")
+                return message.get("result", {})
+            if "method" in message:
+                self.queued.append(message)
+
+    def next_event(self, seconds: float) -> dict[str, Any] | None:
+        """The next page event Chrome pushed, waiting up to `seconds`; None when the tab was quiet."""
+        if self.queued:
+            return self.queued.pop(0)
+        while True:
+            message = self._receive(seconds)
+            if message is None or "method" in message:
+                return message
+
+    def evaluate(self, expression: str) -> Any:
+        result = self.call("Runtime.evaluate", {"expression": expression, "returnByValue": True})
+        if "exceptionDetails" in result:
+            raise ValueError("the page's script failed")
+        return result.get("result", {}).get("value")
+
+    @property
+    def current_url(self) -> str:
+        return str(self.evaluate("location.href") or "")
+
+    @property
+    def title(self) -> str:
+        return str(self.evaluate("document.title") or "")
+
+    def interactive_elements(self, limit: int = 60) -> list[Any]:
+        rows = self.evaluate(f"(function () {{ {self.interactive_js} }})({int(limit)})") or []
+        return [self.summary.model_validate(row) for row in rows]
+
+    def close(self) -> None:
+        self.ws.close()
+
+    def _receive(self, seconds: float) -> dict[str, Any] | None:
+        # Wait for the socket to have something before reading, so a read never stops halfway
+        # through a frame (the websocket keeps what it has already read in its own buffer).
+        if not self.ws._buffer:
+            ready, _, _ = select.select([self.ws._sock], [], [], max(0.0, seconds))
+            if not ready:
+                return None
+        self.ws.settimeout(10)
+        try:
+            text = self.ws.recv_text()
+        except Exception as error:  # OSError, or the websocket's own error when the relay closes the tab's socket
+            raise TabGone(str(error) or type(error).__name__) from None
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return {}
+
+
+class CashyPage:
+    """Cashy's own pieces the sign-in watch borrows from agent_blocks: her page reader, the bank's
+    profile, her rule for "on the bank's own site", and the stdlib DevTools websocket."""
+
+    def __init__(self, adws: Path, bank: str, port: int) -> None:
+        if str(adws) not in sys.path:
+            sys.path.insert(0, str(adws))
+        from browser_workflows.models import ElementSummary
+        from browser_workflows.playback.selenium_browser import INTERACTIVE_JS
+        from cashy.actions.bank_actions import on_hosts
+        from cashy.banks.profiles import ALL_BANKS
+        from cashy.page.reader import DomPageReader
+        from cdp_browser.websocket import StdlibWebSocket
+        self.profile = next(profile for profile in ALL_BANKS if profile.key == bank)
+        self.hosts = list(self.profile.hosts)
+        self.reader = DomPageReader()
+        self.on_hosts = on_hosts
+        self.base = f"127.0.0.1:{port}"
+        self._socket = StdlibWebSocket
+        self._js = INTERACTIVE_JS
+        self._summary = ElementSummary
+
+    def bank_tabs(self) -> list[str]:
+        """Ids of the open tabs on the bank's own site, as the relay lists them."""
+        with urllib.request.urlopen(f"http://{self.base}/json/list", timeout=15) as reply:
+            listed = json.loads(reply.read())
+        return [tab["id"] for tab in listed
+                if tab.get("type") == "page" and self.on_hosts(str(tab.get("url", "")), self.hosts)]
+
+    def open(self, target_id: str) -> BankTab:
+        return BankTab(self._socket(f"ws://{self.base}/devtools/page/{target_id}", 10.0), self._js, self._summary)
+
+    def judge(self, tab: BankTab) -> tuple[bool | None, str]:
+        """Cashy's verdict on the page now: True only when it shows a way to sign out."""
+        page = self.reader.snapshot(tab, self.profile)
+        return (page.signed_in if self.on_hosts(page.url, self.hosts) else None), page.url
+
+
+# The page events that mean "the tab may show something new": a load, or a page change inside one.
+PAGE_EVENTS = {"Page.loadEventFired", "Page.domContentEventFired", "Page.navigatedWithinDocument",
+               "Page.frameNavigated"}
+WATCH_SECONDS = 600
+QUIET_RECHECK_SECONDS = 5.0     # a quiet tab is read again this often, in case Chrome sent nothing
+AFTER_EVENT_RECHECK_SECONDS = 1.0   # a page that changed is read again a moment later, as it fills in
+MAX_RECONNECTS = 3
+
+
+class SignInWatch:
+    """Listen to the bank tab's page events over its DevTools websocket and answer the moment
+    Cashy's page reader sees the person signed in. It reads; it never types, clicks or navigates."""
+
+    def __init__(self, page: Any, seconds: float = WATCH_SECONDS,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.page = page
+        self.seconds = seconds
+        self.clock = clock
+
+    def wait(self, target_id: str) -> dict[str, Any]:
+        start = self.clock()
+        deadline = start + self.seconds
+        heard = 0
+        drops = 0
+        while True:
+            try:
+                tab_id = self.pick(target_id)
+            except (OSError, ValueError) as error:
+                return self.result("failed", f"Cashy's Chrome relay did not list the tabs ({type(error).__name__}).",
+                                   start, heard)
+            if not tab_id:
+                return self.result("failed", "No bank tab is open in Chrome any more.", start, heard)
+            try:
+                tab = self.page.open(tab_id)
+            except Exception as error:
+                return self.result("failed", f"Cashy could not listen to the bank tab ({type(error).__name__}).",
+                                   start, heard)
+            try:
+                tab.call("Page.enable")
+                found = self.listen(tab, start, deadline)
+                heard += found["page_changes"]
+                return self.result(found["state"], found["message"], start, heard, found)
+            except TabGone:
+                drops += 1
+                if drops > MAX_RECONNECTS or self.clock() >= deadline:
+                    return self.result("failed", "The bank tab kept closing while Cashy listened.", start, heard)
+                target_id = ""          # the tab went: take whichever bank tab is open now
+            finally:
+                tab.close()
+
+    def listen(self, tab: Any, start: float, deadline: float) -> dict[str, Any]:
+        heard = 0
+        last_event: float | None = None
+        just_changed = False
+        check_at = self.clock()
+        while True:
+            now = self.clock()
+            if now >= check_at:
+                try:
+                    signed_in, url = self.page.judge(tab)
+                except ValueError:      # the page was between documents: read it again shortly
+                    signed_in, url = None, ""
+                    just_changed = True
+                if signed_in is True:
+                    noticed = None if last_event is None else round((self.clock() - last_event) * 1000)
+                    return {"state": "signed_in", "url": url, "page_changes": heard, "noticed_in_ms": noticed,
+                            "message": "Cashy sees the signed-in page. She will now confirm it."}
+                # A page that just changed is read again a moment later, as it fills in.
+                check_at = now + (AFTER_EVENT_RECHECK_SECONDS if just_changed else QUIET_RECHECK_SECONDS)
+                just_changed = False
+            if now >= deadline:
+                return {"state": "timed_out", "url": "", "page_changes": heard, "noticed_in_ms": None,
+                        "message": f"Nobody signed in within {round(self.seconds / 60)} minutes."}
+            event = tab.next_event(max(0.0, min(check_at, deadline) - self.clock()))
+            if (event and event.get("method") in PAGE_EVENTS
+                    and not event.get("params", {}).get("frame", {}).get("parentId")):
+                heard += 1
+                last_event = check_at = self.clock()
+                just_changed = True
+
+    def pick(self, target_id: str) -> str:
+        tabs = self.page.bank_tabs()
+        if target_id in tabs:
+            return target_id
+        return tabs[0] if tabs else ""
+
+    def result(self, state: str, message: str, start: float, heard: int,
+               found: dict[str, Any] | None = None) -> dict[str, Any]:
+        found = found or {}
+        return {"state": state, "message": message, "url": str(found.get("url") or "").split("?")[0],
+                "waited_seconds": round(self.clock() - start, 1), "page_changes": heard,
+                "noticed_in_ms": found.get("noticed_in_ms")}
+
+
 def shape_allow(session: str, outcome: dict[str, Any]) -> dict[str, Any]:
     """adw_r46_chrome_allow.py's outcome as n8n sees it."""
     ok = bool(outcome.get("ok"))
@@ -172,6 +393,7 @@ class CashySteps:
         self.chrome_port = chrome_port
         self.launch_chrome = launch_chrome
         self.relay = ChromeRelay(chrome_port)
+        self.watch: SignInWatch | None = None     # built on first use: it imports Cashy's page reader
         self.lock = threading.Lock()
 
     def argv(self, path: str, session: str, json_out: Path) -> list[str]:
@@ -194,6 +416,8 @@ class CashySteps:
             if path == CHROME_STEP:
                 state, message = self.relay.check()
                 return step_reply("chrome", session, state != "failed", state, message)
+            if path == WATCH_STEP:
+                return self.wait_signed_in(session)
             try:
                 if path == ALLOW_STEP:
                     print(f"allow_chrome: {APPROVER} said {body['said']!r}", file=sys.stderr, flush=True)
@@ -201,6 +425,24 @@ class CashySteps:
                 return shape(operation, session, self.adw(lambda out: self.argv(path, session, out)))
             except NoOutcome as error:
                 return no_outcome(operation, session, str(error))
+
+    def wait_signed_in(self, session: str) -> dict[str, Any]:
+        """Hold the request until Cashy sees the person signed in, or 10 minutes pass. One request at a
+        time holds the lock, so nothing else drives Chrome while the person signs in."""
+        try:
+            saved = self.adw(lambda out: self.argv("/status", session, out)).get("data", {}).get("session", {})
+            target_id = str(saved.get("target_id") or "") if isinstance(saved, dict) else ""
+        except NoOutcome:
+            target_id = ""              # then listen to whichever bank tab is open
+        if self.watch is None:
+            self.watch = SignInWatch(CashyPage(self.adws, self.bank, self.chrome_port))
+        found = self.watch.wait(target_id)
+        print(f"wait_signed_in: {found['state']} after {found['waited_seconds']}s, "
+              f"{found['page_changes']} page changes, noticed in {found['noticed_in_ms']} ms",
+              file=sys.stderr, flush=True)
+        reply = step_reply("wait_signed_in", session, found["state"] != "failed", found["state"], found["message"])
+        return {**reply, "url": found["url"], "waited_seconds": found["waited_seconds"],
+                "page_changes": found["page_changes"], "noticed_in_ms": found["noticed_in_ms"]}
 
     def adw(self, argv: Callable[[Path], list[str]]) -> dict[str, Any]:
         """Run one ADW and return its JSON outcome; NoOutcome says why there is none."""

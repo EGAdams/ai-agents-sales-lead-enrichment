@@ -138,5 +138,130 @@ class AllowArgvTests(unittest.TestCase):
         self.assertTrue(argv[1].endswith("adws/adw_r46_chrome_allow.py"))
 
 
+class FakeTab:
+    """A bank tab whose page events arrive at set times on a fake clock."""
+
+    def __init__(self, page: "FakePage", tab_id: str) -> None:
+        self.page = page
+        self.tab_id = tab_id
+        self.enabled = False
+        self.closed = False
+
+    def call(self, method: str) -> dict:
+        self.enabled = method == "Page.enable"
+        return {}
+
+    def next_event(self, seconds: float) -> dict | None:
+        events = self.page.events.get(self.tab_id, [])
+        if events and events[0][0] <= self.page.now + seconds:
+            at, event = events.pop(0)
+            if event == "gone":
+                raise adapter.TabGone("the tab closed")
+            self.page.now = max(self.page.now, at)
+            return event
+        self.page.now += seconds
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakePage:
+    """Cashy's page pieces: bank tabs, and a verdict that turns true at `signed_in_at`."""
+
+    def __init__(self, tabs: list[str], signed_in_at: float | None = None,
+                 events: dict[str, list] | None = None, unreadable_at: set[float] | None = None) -> None:
+        self.tabs = tabs
+        self.signed_in_at = signed_in_at
+        self.events = events or {}
+        self.unreadable_at = unreadable_at or set()
+        self.now = 0.0
+        self.opened: list[str] = []
+        self.reads: list[float] = []
+
+    def bank_tabs(self) -> list[str]:
+        return list(self.tabs)
+
+    def open(self, tab_id: str) -> FakeTab:
+        self.opened.append(tab_id)
+        return FakeTab(self, tab_id)
+
+    def judge(self, tab: FakeTab) -> tuple:
+        self.reads.append(self.now)
+        if self.now in self.unreadable_at:
+            raise ValueError("between documents")
+        if self.signed_in_at is not None and self.now >= self.signed_in_at:
+            return True, "https://secure.bankofamerica.com/accounts-home/?token=x"
+        return False, "https://secure.bankofamerica.com/auth/signon/"
+
+    def watch(self, seconds: float = 600) -> adapter.SignInWatch:
+        return adapter.SignInWatch(self, seconds=seconds, clock=lambda: self.now)
+
+
+def load(at: float, parent: str = "") -> tuple:
+    frame = {"id": "f", **({"parentId": parent} if parent else {})}
+    return at, {"method": "Page.frameNavigated", "params": {"frame": frame}}
+
+
+class SignInWatchTests(unittest.TestCase):
+    def test_already_signed_in_answers_at_once(self) -> None:
+        page = FakePage(["T1"], signed_in_at=0)
+        found = page.watch().wait("T1")
+        self.assertEqual(found["state"], "signed_in")
+        self.assertEqual((found["waited_seconds"], found["page_changes"], found["noticed_in_ms"]), (0, 0, None))
+
+    def test_a_page_event_is_read_the_moment_it_arrives(self) -> None:
+        page = FakePage(["T1"], signed_in_at=3.2, events={"T1": [load(3.2)]})
+        found = page.watch().wait("T1")
+        self.assertEqual(found["state"], "signed_in")
+        self.assertEqual(found["waited_seconds"], 3.2)          # not the next 5-second re-read
+        self.assertEqual((found["page_changes"], found["noticed_in_ms"]), (1, 0))
+        self.assertEqual(found["url"], "https://secure.bankofamerica.com/accounts-home/")   # no query string
+
+    def test_a_page_that_fills_in_after_loading_is_read_again_a_second_later(self) -> None:
+        page = FakePage(["T1"], signed_in_at=4.0, events={"T1": [load(3.0)]})
+        found = page.watch().wait("T1")
+        self.assertEqual(found["waited_seconds"], 4.0)
+        self.assertEqual(page.reads, [0.0, 3.0, 4.0])
+
+    def test_a_subframe_loading_is_not_a_page_change(self) -> None:
+        page = FakePage(["T1"], signed_in_at=2.0, events={"T1": [load(2.0, parent="top")]})
+        found = page.watch().wait("T1")
+        self.assertEqual((found["page_changes"], found["waited_seconds"]), (0, 5.0))   # caught by the quiet re-read
+
+    def test_a_page_between_documents_is_read_again(self) -> None:
+        page = FakePage(["T1"], signed_in_at=2.0, events={"T1": [load(2.0)]}, unreadable_at={2.0})
+        found = page.watch().wait("T1")
+        self.assertEqual((found["state"], found["waited_seconds"]), ("signed_in", 3.0))
+
+    def test_nobody_signs_in(self) -> None:
+        page = FakePage(["T1"])
+        found = page.watch(seconds=12).wait("T1")
+        self.assertEqual((found["state"], found["waited_seconds"]), ("timed_out", 12.0))
+
+    def test_a_closed_tab_moves_to_the_bank_tab_open_now(self) -> None:
+        page = FakePage(["T1", "T2"], signed_in_at=2.0, events={"T1": [(1.0, "gone")]})
+        watch = page.watch()
+        original = page.bank_tabs
+        page.bank_tabs = lambda: ["T2"] if page.opened else original()
+        found = watch.wait("T1")
+        self.assertEqual((found["state"], page.opened), ("signed_in", ["T1", "T2"]))
+
+    def test_cashys_own_tab_is_preferred(self) -> None:
+        page = FakePage(["T1", "T2"], signed_in_at=0)
+        page.watch().wait("T2")
+        self.assertEqual(page.opened, ["T2"])
+
+    def test_no_bank_tab_fails(self) -> None:
+        found = FakePage([]).watch().wait("T1")
+        self.assertEqual(found["state"], "failed")
+        self.assertIn("No bank tab", found["message"])
+
+    def test_wait_takes_only_a_session(self) -> None:
+        self.assertEqual(adapter.read_body("/wait-signed-in", {"session": "bati-bofa"}), {"session": "bati-bofa"})
+        with self.assertRaises(ValueError):
+            adapter.read_body("/wait-signed-in", {"session": "bati-bofa", "said": "yes"})
+
+
 if __name__ == "__main__":
     unittest.main()
