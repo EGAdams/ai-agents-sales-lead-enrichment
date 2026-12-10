@@ -2,43 +2,34 @@
   "name": "Cashy Bank of America Login (BATI)",
   "nodes": [
     {
+      "parameters": {},
       "name": "Start Login",
       "id": "6d786684-ac89-44d1-aa4e-1a20c0a91e59",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
       "position": [
-        0,
-        0
-      ],
-      "parameters": {}
+        -16,
+        64
+      ]
     },
     {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"session\": \"bati-bofa\"\n}",
+        "options": {}
+      },
       "name": "Login Request",
       "id": "a029c782-90f7-4257-8e06-6b0e2ae6ee72",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        220,
-        0
+        256,
+        -112
       ],
-      "parameters": {
-        "mode": "raw",
-        "jsonOutput": "{\n  \"session\": \"bati-bofa\"\n}",
-        "includeOtherFields": false,
-        "options": {}
-      },
-      "notes": "Cashy's session on BATI. The adapter fixes the bank to Bank of America.",
-      "notesInFlow": true
+      "notesInFlow": true,
+      "notes": "Cashy's session on BATI. The adapter fixes the bank to Bank of America."
     },
     {
-      "name": "open_bank",
-      "id": "b775b047-1abf-4ef6-9a62-de8c767f7218",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        440,
-        0
-      ],
       "parameters": {
         "method": "POST",
         "url": "http://127.0.0.1:5682/open-bank",
@@ -46,26 +37,26 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
         "options": {
-          "timeout": 160000,
           "response": {
             "response": {
               "neverError": true
             }
-          }
+          },
+          "timeout": 160000
         }
       },
-      "notes": "Opens the Bank of America sign-in page. Cashy presses Log In only if Chrome filled the form.",
-      "notesInFlow": true
+      "name": "open_bank",
+      "id": "b775b047-1abf-4ef6-9a62-de8c767f7218",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        272,
+        144
+      ],
+      "notesInFlow": true,
+      "notes": "Opens the Bank of America sign-in page. Cashy presses Log In only if Chrome filled the form."
     },
     {
-      "name": "After open_bank",
-      "id": "de757516-8ed7-498d-bd1f-c895e716f2c9",
-      "type": "n8n-nodes-base.switch",
-      "typeVersion": 3.2,
-      "position": [
-        660,
-        0
-      ],
       "parameters": {
         "rules": {
           "values": [
@@ -74,7 +65,7 @@
                 "options": {
                   "caseSensitive": true,
                   "leftValue": "",
-                  "typeValidation": "loose",
+                  "typeValidation": "strict",
                   "version": 2
                 },
                 "conditions": [
@@ -108,7 +99,7 @@
                 "options": {
                   "caseSensitive": true,
                   "leftValue": "",
-                  "typeValidation": "loose",
+                  "typeValidation": "strict",
                   "version": 2
                 },
                 "conditions": [
@@ -120,6 +111,16 @@
                       "operation": "equals"
                     },
                     "rightValue": "awaiting_user_login"
+                  },
+                  {
+                    "id": "7ddb453a-4759-4003-9013-d85c6622994c",
+                    "leftValue": "={{ $json.ok }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "rightValue": ""
                   }
                 ],
                 "combinator": "and"
@@ -133,17 +134,17 @@
           "fallbackOutput": "extra",
           "renameFallbackOutput": "failed"
         }
-      }
+      },
+      "name": "After open_bank",
+      "id": "de757516-8ed7-498d-bd1f-c895e716f2c9",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        272,
+        384
+      ]
     },
     {
-      "name": "click_login",
-      "id": "6f8346c1-30ea-408e-bc84-f5eb87b8fdb0",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        900,
-        60
-      ],
       "parameters": {
         "method": "POST",
         "url": "http://127.0.0.1:5682/click-login",
@@ -151,26 +152,26 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
         "options": {
-          "timeout": 160000,
           "response": {
             "response": {
               "neverError": true
             }
-          }
+          },
+          "timeout": 160000
         }
       },
-      "notes": "Presses Log In again, or hands the sign-in to the person. Nothing is typed.",
-      "notesInFlow": true
+      "name": "click_login",
+      "id": "6f8346c1-30ea-408e-bc84-f5eb87b8fdb0",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        496,
+        -80
+      ],
+      "notesInFlow": true,
+      "notes": "Presses Log In again, or hands the sign-in to the person. Nothing is typed."
     },
     {
-      "name": "After click_login",
-      "id": "c30a9202-48bb-4d1a-9196-05685cec6749",
-      "type": "n8n-nodes-base.switch",
-      "typeVersion": 3.2,
-      "position": [
-        1120,
-        60
-      ],
       "parameters": {
         "rules": {
           "values": [
@@ -225,6 +226,16 @@
                       "operation": "equals"
                     },
                     "rightValue": "awaiting_user_login"
+                  },
+                  {
+                    "id": "42adc12a-4015-45b7-b51d-2b1d5acf95fc",
+                    "leftValue": "={{ $json.ok }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "rightValue": ""
                   }
                 ],
                 "combinator": "and"
@@ -238,18 +249,17 @@
           "fallbackOutput": "extra",
           "renameFallbackOutput": "failed"
         }
-      }
+      },
+      "name": "After click_login",
+      "id": "c30a9202-48bb-4d1a-9196-05685cec6749",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        560,
+        272
+      ]
     },
     {
-      "name": "Wait for Person",
-      "id": "1c559f0e-a1fe-4d42-86e6-a21862f82725",
-      "type": "n8n-nodes-base.wait",
-      "typeVersion": 1.1,
-      "position": [
-        1360,
-        160
-      ],
-      "webhookId": "1b77392c-9281-4c8e-b867-5b612675c8e4",
       "parameters": {
         "resume": "form",
         "formTitle": "Sign in to Bank of America on BATI",
@@ -274,23 +284,23 @@
           ]
         },
         "limitWaitTime": true,
-        "limitType": "afterTimeInterval",
         "resumeAmount": 10,
         "resumeUnit": "minutes",
         "options": {}
       },
-      "notes": "Open the form link, sign in in Chrome, then submit. Gives up after 10 minutes.",
-      "notesInFlow": true
+      "name": "Wait for Person",
+      "id": "1c559f0e-a1fe-4d42-86e6-a21862f82725",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        784,
+        144
+      ],
+      "webhookId": "1b77392c-9281-4c8e-b867-5b612675c8e4",
+      "notesInFlow": true,
+      "notes": "Open the form link, sign in in Chrome, then submit. Gives up after 10 minutes."
     },
     {
-      "name": "Person Says Signed In?",
-      "id": "3bdc3a66-0169-4d76-996d-0a0d707db13e",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        1580,
-        160
-      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -313,17 +323,17 @@
           "combinator": "and"
         },
         "options": {}
-      }
+      },
+      "name": "Person Says Signed In?",
+      "id": "3bdc3a66-0169-4d76-996d-0a0d707db13e",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1088,
+        48
+      ]
     },
     {
-      "name": "logged_in",
-      "id": "b05876f8-f7ad-4966-b708-aaf1b01ac4e3",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1800,
-        100
-      ],
       "parameters": {
         "method": "POST",
         "url": "http://127.0.0.1:5682/logged-in",
@@ -331,26 +341,26 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
         "options": {
-          "timeout": 160000,
           "response": {
             "response": {
               "neverError": true
             }
-          }
+          },
+          "timeout": 160000
         }
       },
-      "notes": "Cashy checks the page before believing the person.",
-      "notesInFlow": true
+      "name": "logged_in",
+      "id": "b05876f8-f7ad-4966-b708-aaf1b01ac4e3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1104,
+        304
+      ],
+      "notesInFlow": true,
+      "notes": "Cashy checks the page before believing the person."
     },
     {
-      "name": "Cashy Confirms?",
-      "id": "4ee13693-2009-46e4-8e83-727379a284c3",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        2020,
-        100
-      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -383,71 +393,361 @@
           "combinator": "and"
         },
         "options": {}
-      }
+      },
+      "name": "Cashy Confirms?",
+      "id": "4ee13693-2009-46e4-8e83-727379a284c3",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1072,
+        -192
+      ]
     },
     {
-      "name": "Signed In",
-      "id": "af8bf8f0-2960-4d53-9da7-20d5b1b45e67",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [
-        2260,
-        -120
-      ],
       "parameters": {
         "mode": "raw",
         "jsonOutput": "{\"status\": \"signed_in\"}",
         "includeOtherFields": true,
         "options": {}
-      }
-    },
-    {
-      "name": "Login Failed",
-      "id": "8004382b-5702-4758-82d0-f3f3eef39f05",
+      },
+      "name": "Signed In",
+      "id": "af8bf8f0-2960-4d53-9da7-20d5b1b45e67",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2260,
-        360
-      ],
+        768,
+        -176
+      ]
+    },
+    {
       "parameters": {
         "mode": "raw",
         "jsonOutput": "{\"status\": \"login_failed\"}",
         "includeOtherFields": true,
         "options": {}
-      }
-    },
-    {
-      "name": "Still Signing In",
-      "id": "b7400639-3f6d-4f17-b2ad-c90f051991f5",
+      },
+      "name": "Login Failed",
+      "id": "8004382b-5702-4758-82d0-f3f3eef39f05",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2260,
-        200
-      ],
+        848,
+        432
+      ]
+    },
+    {
       "parameters": {
         "mode": "raw",
         "jsonOutput": "{\"status\": \"still_signing_in\"}",
         "includeOtherFields": true,
         "options": {}
-      }
-    },
-    {
-      "name": "Login Not Finished",
-      "id": "430ddbd4-d1ea-4335-8617-b8643f7b395c",
+      },
+      "name": "Still Signing In",
+      "id": "b7400639-3f6d-4f17-b2ad-c90f051991f5",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2260,
-        460
-      ],
+        1312,
+        -48
+      ]
+    },
+    {
       "parameters": {
         "mode": "raw",
         "jsonOutput": "{\"status\": \"not_finished\"}",
         "includeOtherFields": true,
         "options": {}
-      }
+      },
+      "name": "Login Not Finished",
+      "id": "430ddbd4-d1ea-4335-8617-b8643f7b395c",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1328,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/chrome",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session }) }}",
+        "options": {
+          "timeout": 160000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "name": "chrome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -16,
+        400
+      ],
+      "id": "3e4439b2-cd9a-4b5e-98c7-3f1b3ea68ed4"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "af47ec18-7a69-4095-abd8-d38f083192ec",
+                    "leftValue": "={{ $json.state }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "connected"
+                  },
+                  {
+                    "id": "6aecb826-d5ae-4dee-af70-b2d0f7d7ebdc",
+                    "leftValue": "={{ $json.ok }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "connected"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "578722be-51a0-4685-94e1-fbe87d585c66",
+                    "leftValue": "={{ $json.state }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "needs_allow"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "needs Allow"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "failed"
+        }
+      },
+      "name": "Chrome Ready?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        0,
+        640
+      ],
+      "id": "0b5d40da-811d-404e-aae7-22a7473f91d1"
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Let Cashy into Chrome on BATI",
+        "formDescription": "Chrome on BATI is asking whether to allow remote debugging, so Cashy can't open the bank yet. Say yes and Cashy presses Allow in that box for you. Nothing else is clicked, and Cashy never sees a password.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Allow Chrome?",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Yes, press Allow for me"
+                  },
+                  {
+                    "option": "I clicked Allow myself"
+                  },
+                  {
+                    "option": "Stop for now"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 10,
+        "resumeUnit": "minutes",
+        "options": {}
+      },
+      "name": "Allow Chrome?",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        256,
+        640
+      ],
+      "id": "9d392165-0027-40a2-9cd1-c011d2ac4516",
+      "webhookId": "d33211e6-4af5-40f2-824c-b25fa875a68c"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4ad9bf50-fc01-4c88-859e-2a58574f5599",
+                    "leftValue": "={{ $json['Allow Chrome?'] }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "Yes, press Allow for me"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "press Allow"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6da74909-1108-4437-b142-90b0e41b1417",
+                    "leftValue": "={{ $json['Allow Chrome?'] }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "I clicked Allow myself"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "clicked it myself"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "stop"
+        }
+      },
+      "name": "Allow Answer",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        496,
+        640
+      ],
+      "id": "447d176b-3514-4cbc-b096-727e8492a700"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/allow-chrome",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Login Request').first().json.session, said: $json['Allow Chrome?'] }) }}",
+        "options": {
+          "timeout": 160000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "name": "allow_chrome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        736,
+        640
+      ],
+      "id": "c1c792dc-4851-493f-939d-3d7f9952e15d"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "09a5c447-2fd5-4e1d-a8fd-b299f6e27cec",
+              "leftValue": "={{ $json.state }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "connected"
+            },
+            {
+              "id": "6aecb826-d5ae-4dee-af70-b2d0f7d7ebdc",
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Chrome Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        976,
+        640
+      ],
+      "id": "e03aa943-701a-4565-aa9f-ba231bc3b92b"
     }
   ],
   "connections": {
@@ -466,7 +766,7 @@
       "main": [
         [
           {
-            "node": "open_bank",
+            "node": "chrome",
             "type": "main",
             "index": 0
           }
@@ -602,11 +902,113 @@
           }
         ]
       ]
+    },
+    "chrome": {
+      "main": [
+        [
+          {
+            "node": "Chrome Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chrome Ready?": {
+      "main": [
+        [
+          {
+            "node": "open_bank",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Allow Chrome?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Login Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allow Chrome?": {
+      "main": [
+        [
+          {
+            "node": "Allow Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Allow Answer": {
+      "main": [
+        [
+          {
+            "node": "allow_chrome",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "chrome",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Login Not Finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "allow_chrome": {
+      "main": [
+        [
+          {
+            "node": "Chrome Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chrome Allowed?": {
+      "main": [
+        [
+          {
+            "node": "open_bank",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Login Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "binaryMode": "separate"
   },
   "pinData": {},
   "tags": []

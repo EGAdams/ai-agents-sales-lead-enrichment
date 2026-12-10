@@ -24,13 +24,18 @@ After pulling changes, restart the adapter service to load Python updates. If th
 
 ## Cashy Bank of America login (BATI)
 
-`cashy-bofa-login.json` runs Cashy's sign-in steps for Bank of America. Its HTTP nodes call `adw_cashy_login.py` on `127.0.0.1:5682`, which runs Cashy's own ADWs (`adw_cashy_open_bank.py`, `adw_cashy_click_login.py`, `adw_cashy_logged_in.py`) from `~/agent_blocks/adws`. Each step keeps its ADW id and run record. n8n, the adapter, and the Chrome that Cashy drives must all be on the same machine.
+`cashy-bofa-login.json` runs Cashy's sign-in steps for Bank of America. Its HTTP nodes call `adw_cashy_login.py` on `127.0.0.1:5682`, which runs Cashy's own ADWs (`adw_cashy_open_bank.py`, `adw_cashy_click_login.py`, `adw_cashy_logged_in.py`, and `adw_r46_chrome_allow.py` for the Allow box) from `~/agent_blocks/adws`. Each step keeps its ADW id and run record. n8n, the adapter, and the Chrome that Cashy drives must all be on the same machine.
 
 | Node | What happens |
 | --- | --- |
+| `chrome` | Checks that Cashy can reach Chrome through the relay. If Chrome's **Allow remote debugging?** box is up, it waits up to 30 seconds for someone to click it, then answers `needs_allow`. |
+| `Chrome Ready?` | `connected` goes to `open_bank`, `needs_allow` goes to **Allow Chrome?**, and anything else (relay down, Chrome not open) goes to **Login Failed** with the reason. |
+| `Allow Chrome?` | A form asks the person: **Yes, press Allow for me**, **I clicked Allow myself** (checks again), or **Stop for now**. The wait ends after 10 minutes. |
+| `allow_chrome` | The person's yes is the approval: Cashy presses Allow in that one box (`adw_r46_chrome_allow.py`, with the words recorded), then waits for the relay to connect. It presses nothing when more than one box, or none, is showing. |
+| `Chrome Allowed?` | Connected goes to `open_bank`; anything else goes to **Login Failed** with Cashy's message. |
 | `open_bank` | Opens the Bank of America sign-in page. Cashy presses Log In only when Chrome's password manager has already filled the form. |
-| `After open_bank` | `ready` goes to **Signed In**, `awaiting_user_login` goes to `click_login`, and anything else goes to **Login Failed**. |
-| `click_login` | Presses Log In again, or hands the sign-in to the person. |
+| `After open_bank` | `ready` goes to **Signed In**, `awaiting_user_login` with `ok` true goes to `click_login`, and anything else goes to **Login Failed**. A failed step (`ok` false) never reaches the person's form, whatever its `state` says. |
+| `click_login` | Presses Log In again, or hands the sign-in to the person. `After click_login` also needs `ok` true before **Wait for Person**. |
 | `Wait for Person` | The person finishes signing in, including any code or phone check, then submits the form. The wait ends after 10 minutes. |
 | `logged_in` | Cashy checks the page before believing the person. |
 
@@ -41,7 +46,7 @@ Nobody types, reads, or stores a password or code. The adapter fixes the bank to
 Cashy drives BATI's everyday Chrome (Windows user `NewUser`) through the relay on `127.0.0.1:9223`, the same way she does on R46. She never starts a separate debug Chrome. BATI runs Windows 10, which can't use R46's mirrored WSL networking, so the relay reaches Chrome through a Windows Python pipe (`~/agent_blocks/adws/chrome_relay/windows_loopback.py`). No Windows port, firewall, or networking setting changes.
 
 1. In BATI's everyday Chrome, open `chrome://inspect/#remote-debugging` and turn remote debugging on. This is needed once.
-2. The first time Cashy connects after each Chrome start, Chrome shows an **Allow** box. Click it.
+2. The first time Cashy connects after each Chrome start, Chrome shows an **Allow** box. Click it, or choose **Yes, press Allow for me** in the workflow's **Allow Chrome?** form and Cashy presses it.
 3. These user units run on BATI:
 
 | Unit | Source | Port |
@@ -58,4 +63,4 @@ systemctl --user daemon-reload
 systemctl --user enable --now adw-cashy-login.service
 ```
 
-`curl -s 127.0.0.1:9223/json/version` shows `"Relay-Connected"`. View logs with `journalctl --user -u <unit> -n 50 --no-pager`. On R46, the adapter uses the same port, 9223.
+`curl -s 127.0.0.1:9223/json/version` shows `"Relay-Connected"`. `curl -s -X POST 127.0.0.1:5682/chrome -d '{"session":"bati-bofa"}'` asks the adapter the same question the workflow's `chrome` node asks. The adapter's tests run with `python3 -m unittest discover -s n8n/tests`. View logs with `journalctl --user -u <unit> -n 50 --no-pager`. On R46, the adapter uses the same port, 9223.
