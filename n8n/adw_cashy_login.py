@@ -1,4 +1,5 @@
-"""Expose Cashy's Bank of America sign-in steps to n8n on the machine whose Chrome Cashy drives.
+"""Expose Cashy's Bank of America steps to n8n on the machine whose Chrome Cashy drives: signing in, then
+downloading one month's statement.
 
 Each request runs one of Cashy's own ADWs (`adws/adw_cashy_<op>.py`), so every step gets its usual
 ADW id and run record. The adapter adds no browser logic of its own:
@@ -15,14 +16,26 @@ ADW id and run record. The adapter adds no browser logic of its own:
                                                  the person signed in (up to 10 minutes); n8n then asks
                                                  /logged-in, so Cashy confirms and records it as usual
     POST /logged-in     adw_cashy_logged_in.py   the person says they are in; Cashy checks the page
+    POST /still-signed-in (Chrome's own page)    read the bank tab once with Cashy's page reader: a sign-out
+                                                 link is signed_in, a sign-in form is signed_out, anything
+                                                 else (a post-login offers page) is unclear. Banks sign
+                                                 people out when idle
+    POST /get-statement adw_cashy_get_statement.py  download one month's statement as a PDF (Cashy's
+                                                 learned route first, else she explores to the statements
+                                                 page); a month that matches several links comes back as a
+                                                 question
+    POST /choose-statement adw_cashy_click_number.py  answer that question with an option number; Cashy
+                                                 then finishes the download
     POST /status        adw_cashy_status.py      where the session rests
 
-Every body is `{"session": "<name>"}`, except /allow-chrome, which also carries `"said"`: the
-words the person chose or spoke. Their yes is the approval; pressing the box is only their hand,
-for people who can't use a mouse or keyboard (EG's hands-free rule). The bank, the DevTools port
-and the actor come from this process's own flags, never from the caller. The actor is never
-"user", so nothing sent through n8n can approve a payment or transfer. Nobody types, reads or
-stores a password or code here.
+Every body is a small JSON object whose keys are listed in the request models below (`session` always;
+`said` for /allow-chrome; `period`, `account`, `again` for /get-statement; `number` for /choose-statement).
+Extra keys are refused. /allow-chrome's `said` is the words the person chose or spoke. Their yes is the
+approval; pressing the box is only their hand, for people who can't use a mouse or keyboard (EG's
+hands-free rule). The bank, the DevTools port and the actor come from this process's own flags, never from
+the caller. The actor is never "user", so nothing sent through n8n can approve a payment or transfer, and a
+statement is only downloaded, never imported into any books. Nobody types, reads or stores a password or
+code here.
 """
 
 import argparse
@@ -40,45 +53,122 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
 MAX_BODY_BYTES = 4 * 1024
 STEP_SECONDS = 150
 SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+# "September 2026", "Sept 2026" or "2026-09": what Cashy's period parser reads without guessing.
+PERIOD = re.compile(r"(?:[A-Za-z]{3,9}\.? \d{4}|\d{4}-\d{2})")
+ACCOUNT = re.compile(r"[•*xX]?\d{4}")       # the last four digits, masked or bare; never a full number
 ACTOR = "n8n"
+# Steps that run one Cashy ADW: the script each one runs. Their request models are in REQUESTS.
 STEPS = {
     "/open-bank": "adw_cashy_open_bank.py",
     "/click-login": "adw_cashy_click_login.py",
     "/logged-in": "adw_cashy_logged_in.py",
     "/status": "adw_cashy_status.py",
+    "/get-statement": "adw_cashy_get_statement.py",
+    "/choose-statement": "adw_cashy_click_number.py",
 }
+BANK_STEPS = {"/open-bank", "/get-statement"}    # told which bank by this process, not by the caller
+LAUNCH_STEPS = {"/open-bank"}                    # may start the debug Chrome when --launch-chrome is set
 CHROME_STEP = "/chrome"
 ALLOW_STEP = "/allow-chrome"
 WATCH_STEP = "/wait-signed-in"
+LOOK_STEP = "/still-signed-in"
 # Presses Chrome's "Allow remote debugging?" box through the Windows desktop. Despite the name it
 # serves any machine whose relay listens on 127.0.0.1:9223, as BATI's and R46's do.
 ALLOW_ADW = "adw_r46_chrome_allow.py"
 APPROVER = "the person, through the n8n form"
-BODY_KEYS = {**{path: {"session"} for path in STEPS}, CHROME_STEP: {"session"},
-             WATCH_STEP: {"session"}, ALLOW_STEP: {"session", "said"}}
 MAX_SAID = 200
 CHROME_WAIT_SECONDS = 30
 # The one `private` key a sign-in step sets: a status word, never a value from the page.
 PASSED_PRIVATE = ("sign_in",)
 
 
-def read_body(path: str, payload: Any) -> dict[str, str]:
-    """The request body a step takes, checked; ValueError says what to send instead."""
-    keys = BODY_KEYS[path]
-    if not isinstance(payload, dict) or set(payload) != keys:
-        raise ValueError("Send exactly " + json.dumps({key: f"<{key}>" for key in sorted(keys)}))
-    session = payload["session"]
-    if not isinstance(session, str) or not SESSION.fullmatch(session):
-        raise ValueError("session is letters, digits, . _ - (at most 64)")
-    if "said" in keys:
-        said = payload["said"]
-        if not isinstance(said, str) or not said.strip() or len(said) > MAX_SAID or not said.isprintable():
+class StepRequest(BaseModel):
+    """A request body: the session, and nothing else unless a subclass names it."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    session: str
+
+    @field_validator("session")
+    @classmethod
+    def _session(cls, value: str) -> str:
+        if not SESSION.fullmatch(value):
+            raise ValueError("session is letters, digits, . _ - (at most 64)")
+        return value
+
+    def flags(self) -> list[str]:
+        """The ADW's own flags this request adds to the usual ones."""
+        return []
+
+
+class AllowRequest(StepRequest):
+    said: str
+
+    @field_validator("said")
+    @classmethod
+    def _said(cls, value: str) -> str:
+        said = value.strip()
+        if not said or len(said) > MAX_SAID or not said.isprintable():
             raise ValueError(f"said is the person's words: one line of up to {MAX_SAID} characters")
-        return {"session": session, "said": said.strip()}
-    return {"session": session}
+        return said
+
+
+class StatementRequest(StepRequest):
+    """One month's statement. `account` is optional: the last four digits, to tell two accounts apart."""
+
+    period: str
+    account: str = ""
+    again: bool = False
+
+    @field_validator("period")
+    @classmethod
+    def _period(cls, value: str) -> str:
+        period = value.strip()
+        if not PERIOD.fullmatch(period):
+            raise ValueError('period is a month and year, like "September 2026" or "2026-09"')
+        return period
+
+    @field_validator("account")
+    @classmethod
+    def _account(cls, value: str) -> str:
+        account = value.strip()
+        if account and not ACCOUNT.fullmatch(account):
+            raise ValueError("account is the last four digits only, like 6285")
+        return account
+
+    def flags(self) -> list[str]:
+        return ["--period", self.period, *(["--account", self.account] if self.account else []),
+                *(["--again"] if self.again else [])]
+
+
+class ChoiceRequest(StepRequest):
+    number: int = Field(ge=1, le=50)
+
+    def flags(self) -> list[str]:
+        return ["--number", str(self.number)]
+
+
+# What each path takes. A step that isn't listed here is not a step.
+REQUESTS: dict[str, type[StepRequest]] = {
+    **{path: StepRequest for path in (*STEPS, CHROME_STEP, WATCH_STEP, LOOK_STEP)},
+    "/get-statement": StatementRequest,
+    "/choose-statement": ChoiceRequest,
+    ALLOW_STEP: AllowRequest,
+}
+
+
+def read_body(path: str, payload: Any) -> StepRequest:
+    """The request body a step takes, checked; ValueError says what to send instead."""
+    try:
+        return REQUESTS[path].model_validate(payload)
+    except ValidationError as error:
+        raise ValueError("; ".join(f"{'.'.join(map(str, e['loc'])) or 'body'}: {e['msg']}"
+                                   for e in error.errors())) from None
 
 
 class ChromeRelay:
@@ -273,6 +363,48 @@ AFTER_EVENT_RECHECK_SECONDS = 1.0   # a page that changed is read again a moment
 MAX_RECONNECTS = 3
 
 
+def pick_bank_tab(page: Any, target_id: str) -> str:
+    """Cashy's own tab if it is still open, else the first tab on the bank's site, else ""."""
+    tabs = page.bank_tabs()
+    if target_id in tabs:
+        return target_id
+    return tabs[0] if tabs else ""
+
+
+class SignInLook:
+    """Read the bank tab once and say what Cashy's page reader sees. It reads; it never types, clicks
+    or navigates. A bank signs people out when they sit idle, so this runs before a statement is asked for."""
+
+    VERDICTS = {True: "signed_in", False: "signed_out", None: "unclear"}
+
+    def __init__(self, page: Any) -> None:
+        self.page = page
+
+    def look(self, target_id: str) -> dict[str, Any]:
+        try:
+            tab_id = pick_bank_tab(self.page, target_id)
+            if not tab_id:
+                return self.result("failed", "No bank tab is open in Chrome.")
+            tab = self.page.open(tab_id)
+        except Exception as error:
+            return self.result("failed", f"Cashy could not look at the bank tab ({type(error).__name__}).")
+        try:
+            signed_in, url = self.page.judge(tab)
+        except (ValueError, TabGone):       # between documents, or the tab closed under her
+            return self.result("unclear", "The bank page was changing; Cashy could not read it.")
+        finally:
+            tab.close()
+        state = self.VERDICTS[signed_in]
+        said = {"signed_in": "The bank page shows Cashy a way to sign out: still signed in.",
+                "signed_out": "The bank page shows a sign-in form: the bank signed you out.",
+                "unclear": "Cashy can't tell from this page whether you are signed in (an offer or notice page has no sign-out link)."}
+        return self.result(state, said[state], url)
+
+    @staticmethod
+    def result(state: str, message: str, url: str = "") -> dict[str, Any]:
+        return {"state": state, "message": message, "url": url.split("?")[0]}
+
+
 class SignInWatch:
     """Listen to the bank tab's page events over its DevTools websocket and answer the moment
     Cashy's page reader sees the person signed in. It reads; it never types, clicks or navigates."""
@@ -345,10 +477,7 @@ class SignInWatch:
                 just_changed = True
 
     def pick(self, target_id: str) -> str:
-        tabs = self.page.bank_tabs()
-        if target_id in tabs:
-            return target_id
-        return tabs[0] if tabs else ""
+        return pick_bank_tab(self.page, target_id)
 
     def result(self, state: str, message: str, start: float, heard: int,
                found: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -383,7 +512,11 @@ class NoOutcome(Exception):
 
 
 class CashySteps:
-    """Run one Cashy ADW at a time: there is one Chrome and one session tab."""
+    """Run one Cashy step at a time: there is one Chrome and one session tab.
+
+    Each path is one Command in `handlers`; a path with no handler of its own runs the ADW in `STEPS`
+    and has its outcome shaped by `SHAPERS`.
+    """
 
     def __init__(self, agent_blocks: Path, python: Path, bank: str, chrome_port: int,
                  launch_chrome: bool) -> None:
@@ -394,53 +527,86 @@ class CashySteps:
         self.launch_chrome = launch_chrome
         self.relay = ChromeRelay(chrome_port)
         self.watch: SignInWatch | None = None     # built on first use: it imports Cashy's page reader
+        self.look: SignInLook | None = None
+        self.page: CashyPage | None = None
         self.lock = threading.Lock()
+        self.handlers: dict[str, Callable[[StepRequest], dict[str, Any]]] = {
+            CHROME_STEP: self.check_chrome, ALLOW_STEP: self.allow_chrome,
+            WATCH_STEP: self.wait_signed_in, LOOK_STEP: self.still_signed_in,
+        }
 
-    def argv(self, path: str, session: str, json_out: Path) -> list[str]:
-        argv = [str(self.python), str(self.adws / STEPS[path]), "--session", session,
-                "--actor", ACTOR, "--port", str(self.chrome_port), "--json-out", str(json_out)]
-        if path == "/open-bank":
+    def argv(self, path: str, request: StepRequest, json_out: Path) -> list[str]:
+        argv = [str(self.python), str(self.adws / STEPS[path]), "--session", request.session,
+                "--actor", ACTOR, "--port", str(self.chrome_port), "--json-out", str(json_out),
+                *request.flags()]
+        if path in BANK_STEPS:
             argv += ["--bank", self.bank]
-            if self.launch_chrome:
-                argv.append("--launch-chrome")
+        if path in LAUNCH_STEPS and self.launch_chrome:
+            argv.append("--launch-chrome")
         return argv
 
     def allow_argv(self, said: str, json_out: Path) -> list[str]:
         return [str(self.python), str(self.adws / ALLOW_ADW), "--approved-by", APPROVER,
                 "--words", said, "--json-out", str(json_out)]
 
-    def run(self, path: str, body: dict[str, str]) -> dict[str, Any]:
+    def run(self, path: str, request: StepRequest) -> dict[str, Any]:
         operation = path.strip("/").replace("-", "_")
-        session = body["session"]
         with self.lock:
-            if path == CHROME_STEP:
-                state, message = self.relay.check()
-                return step_reply("chrome", session, state != "failed", state, message)
-            if path == WATCH_STEP:
-                return self.wait_signed_in(session)
+            handler = self.handlers.get(path)
+            if handler is not None:
+                return handler(request)
             try:
-                if path == ALLOW_STEP:
-                    print(f"allow_chrome: {APPROVER} said {body['said']!r}", file=sys.stderr, flush=True)
-                    return shape_allow(session, self.adw(lambda out: self.allow_argv(body["said"], out)))
-                return shape(operation, session, self.adw(lambda out: self.argv(path, session, out)))
+                shaper = SHAPERS.get(path, shape)
+                return shaper(operation, request.session, self.adw(lambda out: self.argv(path, request, out)))
             except NoOutcome as error:
-                return no_outcome(operation, session, str(error))
+                return no_outcome(operation, request.session, str(error))
 
-    def wait_signed_in(self, session: str) -> dict[str, Any]:
+    def check_chrome(self, request: StepRequest) -> dict[str, Any]:
+        state, message = self.relay.check()
+        return step_reply("chrome", request.session, state != "failed", state, message)
+
+    def allow_chrome(self, request: StepRequest) -> dict[str, Any]:
+        assert isinstance(request, AllowRequest)
+        print(f"allow_chrome: {APPROVER} said {request.said!r}", file=sys.stderr, flush=True)
+        try:
+            return shape_allow(request.session, self.adw(lambda out: self.allow_argv(request.said, out)))
+        except NoOutcome as error:
+            return no_outcome("allow_chrome", request.session, str(error))
+
+    def saved_target_id(self, request: StepRequest) -> str:
+        """The tab Cashy last used in this session, or "" (then any bank tab will do)."""
+        try:
+            saved = self.adw(lambda out: self.argv("/status", request, out)).get("data", {}).get("session", {})
+        except NoOutcome:
+            return ""
+        return str(saved.get("target_id") or "") if isinstance(saved, dict) else ""
+
+    def cashy_page(self) -> CashyPage:
+        if self.page is None:         # built on first use: it imports Cashy's page reader
+            self.page = CashyPage(self.adws, self.bank, self.chrome_port)
+        return self.page
+
+    def still_signed_in(self, request: StepRequest) -> dict[str, Any]:
+        """Read the bank tab once: does it still show a way to sign out?"""
+        if self.look is None:
+            self.look = SignInLook(self.cashy_page())
+        found = self.look.look(self.saved_target_id(request))
+        print(f"still_signed_in: {found['state']}", file=sys.stderr, flush=True)
+        reply = step_reply("still_signed_in", request.session, found["state"] != "failed", found["state"],
+                           found["message"])
+        return {**reply, "url": found["url"]}
+
+    def wait_signed_in(self, request: StepRequest) -> dict[str, Any]:
         """Hold the request until Cashy sees the person signed in, or 10 minutes pass. One request at a
         time holds the lock, so nothing else drives Chrome while the person signs in."""
-        try:
-            saved = self.adw(lambda out: self.argv("/status", session, out)).get("data", {}).get("session", {})
-            target_id = str(saved.get("target_id") or "") if isinstance(saved, dict) else ""
-        except NoOutcome:
-            target_id = ""              # then listen to whichever bank tab is open
         if self.watch is None:
-            self.watch = SignInWatch(CashyPage(self.adws, self.bank, self.chrome_port))
-        found = self.watch.wait(target_id)
+            self.watch = SignInWatch(self.cashy_page())
+        found = self.watch.wait(self.saved_target_id(request))
         print(f"wait_signed_in: {found['state']} after {found['waited_seconds']}s, "
               f"{found['page_changes']} page changes, noticed in {found['noticed_in_ms']} ms",
               file=sys.stderr, flush=True)
-        reply = step_reply("wait_signed_in", session, found["state"] != "failed", found["state"], found["message"])
+        reply = step_reply("wait_signed_in", request.session, found["state"] != "failed", found["state"],
+                           found["message"])
         return {**reply, "url": found["url"], "waited_seconds": found["waited_seconds"],
                 "page_changes": found["page_changes"], "noticed_in_ms": found["noticed_in_ms"]}
 
@@ -480,6 +646,33 @@ def shape(operation: str, session: str, outcome: dict[str, Any]) -> dict[str, An
     }
 
 
+def shape_statement(operation: str, session: str, outcome: dict[str, Any]) -> dict[str, Any]:
+    """A statement step's outcome: the usual shape, plus what became of the download.
+
+    `task_status` is Cashy's own word for the task ("completed", "waiting" for a question, "failed", ...),
+    and is "" when the saved task is not a statement download. `path` and `file` are set only when the
+    task completed with a file on disk. Nothing is read from the PDF.
+    """
+    reply = shape(operation, session, outcome)
+    data = outcome.get("data") if isinstance(outcome.get("data"), dict) else {}
+    saved = data.get("session") if isinstance(data.get("session"), dict) else {}
+    task = saved.get("task") if isinstance(saved.get("task"), dict) else {}
+    is_statement = task.get("goal") == "statement_download"
+    status = str(task.get("status") or "") if is_statement else ""
+    detail = str(task.get("detail") or "") if status == "completed" else ""
+    path = detail if "/" in detail or "\\" in detail else ""
+    period = task.get("period") if isinstance(task.get("period"), dict) else {}
+    return {**reply, "task_status": status, "path": path, "file": re.split(r"[\\/]", path)[-1] if path else "",
+            "period": f"{period['year']}-{int(period['month']):02d}" if period.get("year") and period.get("month") else ""}
+
+
+# How each ADW step's outcome is shaped for n8n; a step that is not here uses `shape`.
+SHAPERS: dict[str, Callable[[str, str, dict[str, Any]], dict[str, Any]]] = {
+    "/get-statement": shape_statement,
+    "/choose-statement": shape_statement,
+}
+
+
 def no_outcome(operation: str, session: str, message: str) -> dict[str, Any]:
     return step_reply(operation, session, False, "failed", message)
 
@@ -495,7 +688,7 @@ def serve(steps: CashySteps, listen_port: int) -> None:
             self.wfile.write(body)
 
         def do_POST(self) -> None:
-            if self.path not in BODY_KEYS:
+            if self.path not in REQUESTS:
                 self.reply(404, {"error": "Unknown step"})
                 return
             try:

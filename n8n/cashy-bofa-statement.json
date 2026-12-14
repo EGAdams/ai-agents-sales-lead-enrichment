@@ -1,0 +1,644 @@
+{
+  "name": "Cashy Bank of America Statement (BATI)",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Which month's statement?",
+        "formDescription": "Download a statement PDF for Adv Plus Banking ending in 1729. Sign in first with the login workflow.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Month",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $now.minus({ months: 1 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 2 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 3 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 4 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 5 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 6 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 7 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 8 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 9 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 10 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 11 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 12 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 13 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 14 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 15 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 16 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 17 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 18 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 19 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 20 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 21 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 22 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 23 }).toFormat('LLLL yyyy') }}"
+                  },
+                  {
+                    "option": "={{ $now.minus({ months: 24 }).toFormat('LLLL yyyy') }}"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cacdcfcf-7045-53f7-9c8d-17866659cdca",
+      "name": "Pick Month",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.7,
+      "position": [
+        -352,
+        96
+      ],
+      "webhookId": "512c3455-907a-543b-954b-07086c412c23",
+      "notes": "Press Execute workflow and a form opens with a month dropdown: the last 24 months, newest first. The list moves with today's date.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ session: 'bati-bofa', period: $('Pick Month').first().json.Month, account: '1729', again: false }) }}",
+        "options": {}
+      },
+      "id": "aa6dd0c0-c037-55bb-81e0-9a6c82afa7da",
+      "name": "Statement Request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -112,
+        96
+      ],
+      "notes": "The month comes from Pick Month. Cashy uses the signed-in BATI session and opens Adv Plus Banking ending in 1729.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/still-signed-in",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Statement Request').first().json.session }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 160000
+        }
+      },
+      "id": "a659d45c-8f7e-5f04-9e65-28ac8f768ff6",
+      "name": "still_signed_in",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        128,
+        96
+      ],
+      "notes": "Cashy reads the bank tab once: does it still show a way to sign out? Banks sign people out when idle.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4a5165b8-26d4-534a-86ad-9c124f632ea8",
+              "leftValue": "={{ $json.state }}",
+              "rightValue": "signed_out",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            },
+            {
+              "id": "a6f3ae35-325c-50b8-8ba8-1d90890f22c0",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c2394a4e-392e-5b82-91ef-7e4408ec6a50",
+      "name": "Still Signed In?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        368,
+        96
+      ],
+      "notes": "Stops only when the bank shows a sign-in form (or Chrome can't be read). A page with no sign-out link, like a post-login offers page, goes on: get_statement says if it can't find the statements.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/get-statement",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Statement Request').first().json.session, period: $('Statement Request').first().json.period, account: $('Statement Request').first().json.account, again: $('Statement Request').first().json.again }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 160000
+        }
+      },
+      "id": "9748cae8-1992-57c0-815a-c193992c6e52",
+      "name": "get_statement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        608,
+        96
+      ],
+      "notes": "Cashy downloads that month's statement as a PDF: her learned route first, else she explores to the statements page. She only downloads; nothing is imported into any books.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d2b5e938-b861-5bfa-86f7-61106b078577",
+                    "leftValue": "={{ $json.task_status }}",
+                    "rightValue": "completed",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "646c9208-c0b1-5b1d-ac4b-1609209753bd",
+                    "leftValue": "={{ $json.ok }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "downloaded"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b335eb7d-f6e6-5235-a7b8-534688650525",
+                    "leftValue": "={{ $json.state }}",
+                    "rightValue": "awaiting_user_input",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "9aa357ba-749e-5021-8345-0bf03b3753e9",
+                    "leftValue": "={{ $json.ok }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "needs a choice"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "bfc40b37-ac7a-5274-b16a-53a4a6b11e2b",
+                    "leftValue": "={{ $json.state }}",
+                    "rightValue": "awaiting_user_login",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sign in again"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "failed"
+        }
+      },
+      "id": "c5979d37-8986-51e5-8f1e-0f474898db2d",
+      "name": "After get_statement",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        848,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"downloaded\"}",
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "ea157b3e-95d4-5114-b85c-59e4424587e7",
+      "name": "Statement Downloaded",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1152,
+        -112
+      ],
+      "notes": "message says what was saved; file and path name it. 'Already downloaded' lands here too, with its path in message.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Which one is the statement?",
+        "formDescription": "={{ $json.question }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Number",
+              "fieldType": "number",
+              "requiredField": true
+            }
+          ]
+        },
+        "limitWaitTime": true,
+        "resumeAmount": 10,
+        "resumeUnit": "minutes",
+        "options": {}
+      },
+      "id": "a307f6e9-aa9a-5ef1-8f21-71a5ad167fca",
+      "name": "Which Statement?",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1152,
+        96
+      ],
+      "webhookId": "7a93457c-a229-52fa-8737-1591f7d0f920",
+      "notes": "Several links matched the month. Open the form link and give the number of the right one. Gives up after 10 minutes.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1e407be-69fc-569f-a7f0-188bad948358",
+              "leftValue": "={{ $json.Number }}",
+              "rightValue": "",
+              "operator": {
+                "type": "number",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "71645e70-6eb3-57ab-911e-7b86a39db4a3",
+      "name": "Number Given?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1392,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5682/choose-statement",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Statement Request').first().json.session, number: $json.Number }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 160000
+        }
+      },
+      "id": "f9ca0e03-2a20-5798-acb2-ca1a1601f6e4",
+      "name": "choose_statement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1632,
+        96
+      ],
+      "notes": "Cashy presses that option, then finishes the download. Its answer goes back through After get_statement.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"sign_in_first\", \"next\": \"Run Cashy Bank of America Login (BATI), then run this again.\"}",
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "cd282f59-0ef8-58f5-8d2e-f0681b8b82dc",
+      "name": "Sign In First",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1152,
+        304
+      ],
+      "notes": "The bank page shows no sign-out link.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"not_finished\"}",
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "1c26a38e-c792-5272-a1ea-9eca199e5360",
+      "name": "Statement Not Finished",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1632,
+        304
+      ],
+      "notes": "Nobody chose a number within 10 minutes.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"status\": \"failed\"}",
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "e10aa1b6-51a3-5c52-9dc4-95cba6bf6443",
+      "name": "Statement Failed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1152,
+        512
+      ],
+      "notes": "Cashy's message says why. A month the bank doesn't list lands here.",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "Pick Month": {
+      "main": [
+        [
+          {
+            "node": "Statement Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Statement Request": {
+      "main": [
+        [
+          {
+            "node": "still_signed_in",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "still_signed_in": {
+      "main": [
+        [
+          {
+            "node": "Still Signed In?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still Signed In?": {
+      "main": [
+        [
+          {
+            "node": "get_statement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign In First",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get_statement": {
+      "main": [
+        [
+          {
+            "node": "After get_statement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "After get_statement": {
+      "main": [
+        [
+          {
+            "node": "Statement Downloaded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Which Statement?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sign In First",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Statement Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which Statement?": {
+      "main": [
+        [
+          {
+            "node": "Number Given?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Number Given?": {
+      "main": [
+        [
+          {
+            "node": "choose_statement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Statement Not Finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "choose_statement": {
+      "main": [
+        [
+          {
+            "node": "After get_statement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "pinData": {},
+  "tags": [],
+  "id": "CsBofaStmtBATI01"
+}

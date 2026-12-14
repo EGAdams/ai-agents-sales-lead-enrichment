@@ -94,13 +94,13 @@ class ChromeRelayTests(unittest.TestCase):
 
 class ReadBodyTests(unittest.TestCase):
     def test_steps_take_only_a_session(self) -> None:
-        self.assertEqual(adapter.read_body("/chrome", {"session": "bati-bofa"}), {"session": "bati-bofa"})
+        self.assertEqual(adapter.read_body("/chrome", {"session": "bati-bofa"}).session, "bati-bofa")
         with self.assertRaises(ValueError):
             adapter.read_body("/open-bank", {"session": "bati-bofa", "said": "yes"})
 
     def test_allow_needs_the_persons_words(self) -> None:
         body = adapter.read_body("/allow-chrome", {"session": "bati-bofa", "said": " Yes, allow it "})
-        self.assertEqual(body["said"], "Yes, allow it")
+        self.assertEqual(body.said, "Yes, allow it")
         for said in ("", "   ", "x" * 201, "yes\nand more", 1):
             with self.assertRaises(ValueError):
                 adapter.read_body("/allow-chrome", {"session": "bati-bofa", "said": said})
@@ -110,6 +110,44 @@ class ReadBodyTests(unittest.TestCase):
     def test_bad_session_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             adapter.read_body("/chrome", {"session": "../x"})
+
+    def test_every_step_has_a_request_model(self) -> None:
+        for path in (*adapter.STEPS, adapter.CHROME_STEP, adapter.ALLOW_STEP, adapter.WATCH_STEP, adapter.LOOK_STEP):
+            self.assertIn(path, adapter.REQUESTS)
+
+    def test_a_statement_names_its_month(self) -> None:
+        for period in ("September 2026", "Sept 2026", "2026-09", " March 2026 "):
+            body = adapter.read_body("/get-statement", {"session": "bati-bofa", "period": period})
+            self.assertEqual((body.account, body.again), ("", False))
+        for period in ("", "last month", "9/2026", "September", "2026-9", "September 2026; rm -rf ~", 202609):
+            with self.assertRaises(ValueError):
+                adapter.read_body("/get-statement", {"session": "bati-bofa", "period": period})
+        with self.assertRaises(ValueError):
+            adapter.read_body("/get-statement", {"session": "bati-bofa"})
+
+    def test_a_statement_account_is_only_the_last_four_digits(self) -> None:
+        for account in ("", "6285", "•6285", "x6285"):
+            adapter.read_body("/get-statement", {"session": "s", "period": "2026-09", "account": account})
+        for account in ("123456789012", "62", "abcd", "6285 6285"):
+            with self.assertRaises(ValueError):
+                adapter.read_body("/get-statement", {"session": "s", "period": "2026-09", "account": account})
+
+    def test_again_must_be_a_real_boolean(self) -> None:
+        self.assertTrue(adapter.read_body("/get-statement", {"session": "s", "period": "2026-09", "again": True}).again)
+        with self.assertRaises(ValueError):
+            adapter.read_body("/get-statement", {"session": "s", "period": "2026-09", "again": "yes"})
+
+    def test_a_choice_is_a_small_whole_number(self) -> None:
+        self.assertEqual(adapter.read_body("/choose-statement", {"session": "s", "number": 2}).number, 2)
+        for number in (0, -1, 51, "2", 1.5, True, None):
+            with self.assertRaises(ValueError):
+                adapter.read_body("/choose-statement", {"session": "s", "number": number})
+
+    def test_the_error_names_the_field_and_never_echoes_the_value(self) -> None:
+        with self.assertRaises(ValueError) as caught:
+            adapter.read_body("/get-statement", {"session": "s", "period": "hunter2 secret"})
+        self.assertIn("period", str(caught.exception))
+        self.assertNotIn("hunter2", str(caught.exception))
 
 
 class ShapeAllowTests(unittest.TestCase):
@@ -258,9 +296,190 @@ class SignInWatchTests(unittest.TestCase):
         self.assertIn("No bank tab", found["message"])
 
     def test_wait_takes_only_a_session(self) -> None:
-        self.assertEqual(adapter.read_body("/wait-signed-in", {"session": "bati-bofa"}), {"session": "bati-bofa"})
+        self.assertEqual(adapter.read_body("/wait-signed-in", {"session": "bati-bofa"}).session, "bati-bofa")
         with self.assertRaises(ValueError):
             adapter.read_body("/wait-signed-in", {"session": "bati-bofa", "said": "yes"})
+
+
+class StatementArgvTests(unittest.TestCase):
+    def steps(self, launch: bool = False) -> adapter.CashySteps:
+        return adapter.CashySteps(Path("/srv/agent_blocks"), Path("/usr/bin/python3"), "bank_of_america", 9223, launch)
+
+    def test_get_statement_runs_the_statement_adw_for_that_bank_only(self) -> None:
+        request = adapter.read_body("/get-statement", {"session": "bati-bofa", "period": "September 2026",
+                                                       "account": "6285", "again": True})
+        argv = self.steps().argv("/get-statement", request, Path("/tmp/out.json"))
+        self.assertTrue(argv[1].endswith("adws/adw_cashy_get_statement.py"))
+        self.assertEqual(argv[argv.index("--period") + 1], "September 2026")
+        self.assertEqual(argv[argv.index("--account") + 1], "6285")
+        self.assertEqual(argv[argv.index("--bank") + 1], "bank_of_america")
+        self.assertEqual(argv[argv.index("--actor") + 1], "n8n")
+        self.assertIn("--again", argv)
+        self.assertNotIn("--launch-chrome", argv)         # downloading never starts a Chrome
+
+    def test_optional_flags_are_left_out(self) -> None:
+        request = adapter.read_body("/get-statement", {"session": "s", "period": "2026-09"})
+        argv = self.steps().argv("/get-statement", request, Path("/tmp/out.json"))
+        self.assertNotIn("--account", argv)
+        self.assertNotIn("--again", argv)
+
+    def test_the_period_travels_as_one_argument_with_no_shell(self) -> None:
+        argv = self.steps().argv("/get-statement", adapter.read_body("/get-statement", {"session": "s", "period": "May 2026"}),
+                                 Path("/tmp/out.json"))
+        self.assertEqual(argv[argv.index("--period") + 1], "May 2026")
+
+    def test_choosing_presses_a_numbered_option(self) -> None:
+        request = adapter.read_body("/choose-statement", {"session": "bati-bofa", "number": 3})
+        argv = self.steps().argv("/choose-statement", request, Path("/tmp/out.json"))
+        self.assertTrue(argv[1].endswith("adws/adw_cashy_click_number.py"))
+        self.assertEqual(argv[argv.index("--number") + 1], "3")
+        self.assertNotIn("--bank", argv)
+
+    def test_only_open_bank_may_start_chrome_and_only_when_told_to(self) -> None:
+        request = adapter.read_body("/open-bank", {"session": "s"})
+        self.assertIn("--launch-chrome", self.steps(True).argv("/open-bank", request, Path("/tmp/o.json")))
+        self.assertNotIn("--launch-chrome", self.steps(False).argv("/open-bank", request, Path("/tmp/o.json")))
+        again = adapter.read_body("/get-statement", {"session": "s", "period": "2026-09"})
+        self.assertNotIn("--launch-chrome", self.steps(True).argv("/get-statement", again, Path("/tmp/o.json")))
+
+
+def statement_outcome(status: str, detail: str = "", state: str = "ready", ok: bool = True,
+                      goal: str = "statement_download", question: str = "") -> dict:
+    return {"ok": ok, "line": "Downloaded eStmt_2026-09-18.pdf (81,234 bytes)", "data": {
+        "state": state, "adw_id": "ab12cd34", "events": [],
+        "session": {"state": state, "bank": "bank_of_america", "url": "https://secure.bankofamerica.com/x",
+                    "question": question,
+                    "task": {"goal": goal, "status": status, "detail": detail, "period": {"year": 2026, "month": 9}}}}}
+
+
+class ShapeStatementTests(unittest.TestCase):
+    def test_a_downloaded_statement_names_its_file(self) -> None:
+        path = "/mnt/c/Users/NewUser/Downloads/BrowserRecorder/eStmt_2026-09-18.pdf"
+        reply = adapter.shape_statement("get_statement", "bati-bofa", statement_outcome("completed", path))
+        self.assertEqual((reply["ok"], reply["task_status"], reply["file"], reply["path"], reply["period"]),
+                         (True, "completed", "eStmt_2026-09-18.pdf", path, "2026-09"))
+        self.assertEqual(reply["adw_id"], "ab12cd34")
+
+    def test_a_windows_path_gives_the_same_file_name(self) -> None:
+        reply = adapter.shape_statement("get_statement", "s", statement_outcome(
+            "completed", "C:\\Users\\NewUser\\Downloads\\BrowserRecorder\\eStmt_2026-09-18.pdf"))
+        self.assertEqual(reply["file"], "eStmt_2026-09-18.pdf")
+
+    def test_a_task_that_ended_without_a_file_has_no_path(self) -> None:
+        reply = adapter.shape_statement("get_statement", "s", statement_outcome("completed", "you said no"))
+        self.assertEqual((reply["task_status"], reply["path"], reply["file"]), ("completed", "", ""))
+
+    def test_a_failure_carries_no_path_even_if_its_reason_looks_like_one(self) -> None:
+        reply = adapter.shape_statement("get_statement", "s", statement_outcome(
+            "failed", "no file arrived in /mnt/c/x", ok=False))
+        self.assertEqual((reply["ok"], reply["task_status"], reply["path"]), (False, "failed", ""))
+
+    def test_a_question_is_passed_on_for_the_person(self) -> None:
+        reply = adapter.shape_statement("get_statement", "s", statement_outcome(
+            "waiting", state="awaiting_user_input", question="Several things mention September 2026:\n  1. A\n  2. B"))
+        self.assertEqual((reply["state"], reply["task_status"]), ("awaiting_user_input", "waiting"))
+        self.assertIn("1. A", reply["question"])
+
+    def test_another_task_is_not_mistaken_for_a_statement(self) -> None:
+        reply = adapter.shape_statement("choose_statement", "s", statement_outcome(
+            "completed", "/mnt/c/x/y.pdf", goal="login"))
+        self.assertEqual((reply["task_status"], reply["path"]), ("", ""))
+
+    def test_a_missing_outcome_is_still_a_clean_reply(self) -> None:
+        reply = adapter.shape_statement("get_statement", "s", {})
+        self.assertEqual((reply["ok"], reply["task_status"], reply["file"], reply["period"]), (False, "", "", ""))
+
+
+class SignInLookTests(unittest.TestCase):
+    def look(self, verdict: tuple | Exception, tabs: list[str] | None = None) -> tuple[dict, FakePage]:
+        page = FakePage(["T1"] if tabs is None else tabs)
+        if isinstance(verdict, Exception):
+            def judge(tab: FakeTab) -> tuple:
+                raise verdict
+            page.judge = judge        # type: ignore[method-assign]
+        else:
+            page.judge = lambda tab: verdict    # type: ignore[method-assign]
+        return adapter.SignInLook(page).look("T1"), page
+
+    def test_a_sign_out_link_means_signed_in(self) -> None:
+        found, page = self.look((True, "https://secure.bankofamerica.com/accounts-home/?token=x"))
+        self.assertEqual((found["state"], found["url"]), ("signed_in", "https://secure.bankofamerica.com/accounts-home/"))
+        self.assertEqual(page.opened, ["T1"])
+
+    def test_a_sign_in_form_means_signed_out(self) -> None:
+        self.assertEqual(self.look((False, "https://secure.bankofamerica.com/login/"))[0]["state"], "signed_out")
+
+    def test_a_page_with_no_sign_either_way_is_unclear(self) -> None:
+        self.assertEqual(self.look((None, "https://example.com/"))[0]["state"], "unclear")
+
+    def test_a_page_between_documents_is_unclear_not_an_error(self) -> None:
+        self.assertEqual(self.look(ValueError("between documents"))[0]["state"], "unclear")
+
+    def test_no_bank_tab_fails(self) -> None:
+        found, page = self.look((True, ""), tabs=[])
+        self.assertEqual(found["state"], "failed")
+        self.assertEqual(page.opened, [])
+
+    def test_the_tab_is_always_let_go(self) -> None:
+        page = FakePage(["T1"])
+        opened: list[FakeTab] = []
+        original = page.open
+        page.open = lambda tab_id: opened.append(original(tab_id)) or opened[-1]    # type: ignore[method-assign]
+        page.judge = lambda tab: (_ for _ in ()).throw(ValueError("x"))             # type: ignore[method-assign]
+        adapter.SignInLook(page).look("T1")
+        self.assertTrue(opened[0].closed)
+
+    def test_it_looks_at_cashys_own_tab_first(self) -> None:
+        _, page = self.look((True, ""), tabs=["T0", "T1"])
+        self.assertEqual(page.opened, ["T1"])
+
+
+class FakeSteps(adapter.CashySteps):
+    """CashySteps whose ADW runs are answered from a script instead of a subprocess."""
+
+    def __init__(self, outcomes: list) -> None:
+        super().__init__(Path("/srv/agent_blocks"), Path("/usr/bin/python3"), "bank_of_america", 9223, False)
+        self.outcomes = outcomes
+        self.ran: list[list[str]] = []
+
+    def adw(self, argv):       # type: ignore[override]
+        self.ran.append(argv(Path("/tmp/out.json")))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class RunTests(unittest.TestCase):
+    def run_step(self, steps: FakeSteps, path: str, body: dict) -> dict:
+        return steps.run(path, adapter.read_body(path, body))
+
+    def test_a_statement_step_runs_its_adw_and_is_shaped_as_a_statement(self) -> None:
+        steps = FakeSteps([statement_outcome("completed", "/mnt/c/x/eStmt.pdf")])
+        reply = self.run_step(steps, "/get-statement", {"session": "bati-bofa", "period": "September 2026"})
+        self.assertEqual((reply["operation"], reply["file"]), ("get_statement", "eStmt.pdf"))
+        self.assertEqual(len(steps.ran), 1)
+
+    def test_a_sign_in_step_keeps_its_old_shape(self) -> None:
+        steps = FakeSteps([statement_outcome("completed", goal="login")])
+        reply = self.run_step(steps, "/logged-in", {"session": "bati-bofa"})
+        self.assertNotIn("task_status", reply)
+
+    def test_an_adw_with_no_outcome_is_a_failed_reply_not_a_crash(self) -> None:
+        steps = FakeSteps([adapter.NoOutcome("Cashy gave no outcome (exit 1)")])
+        reply = self.run_step(steps, "/get-statement", {"session": "s", "period": "2026-09"})
+        self.assertEqual((reply["ok"], reply["state"]), (False, "failed"))
+        self.assertIn("no outcome", reply["message"])
+
+    def test_still_signed_in_reads_the_page_after_asking_where_cashys_tab_is(self) -> None:
+        steps = FakeSteps([{"ok": True, "data": {"session": {"target_id": "T2"}}}])
+        page = FakePage(["T1", "T2"])
+        page.judge = lambda tab: (False, "https://secure.bankofamerica.com/login/")     # type: ignore[method-assign]
+        steps.page = page                 # type: ignore[assignment]
+        reply = self.run_step(steps, "/still-signed-in", {"session": "bati-bofa"})
+        self.assertEqual((reply["ok"], reply["state"], reply["operation"]), (True, "signed_out", "still_signed_in"))
+        self.assertEqual(page.opened, ["T2"])
+        self.assertIn("adw_cashy_status.py", steps.ran[0][1])
 
 
 if __name__ == "__main__":

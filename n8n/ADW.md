@@ -64,4 +64,54 @@ systemctl --user daemon-reload
 systemctl --user enable --now adw-cashy-login.service
 ```
 
-`curl -s 127.0.0.1:9223/json/version` shows `"Relay-Connected"`. `curl -s -X POST 127.0.0.1:5682/chrome -d '{"session":"bati-bofa"}'` asks the adapter the same question the workflow's `chrome` node asks. The adapter's tests run with `python3 -m unittest discover -s n8n/tests`. View logs with `journalctl --user -u <unit> -n 50 --no-pager`. On R46, the adapter uses the same port, 9223.
+`curl -s 127.0.0.1:9223/json/version` shows `"Relay-Connected"`. `curl -s -X POST 127.0.0.1:5682/chrome -d '{"session":"bati-bofa"}'` asks the adapter the same question the workflow's `chrome` node asks. The adapter's tests run with `~/agent_blocks/lancedb_memory/.venv/bin/python -m unittest discover -s n8n/tests` (the adapter validates its request bodies with pydantic, which the system Python lacks). View logs with `journalctl --user -u <unit> -n 50 --no-pager`. On R46, the adapter uses the same port, 9223.
+
+## Canvas mouse controls (standard for every workflow)
+
+Every workflow opened in this n8n gets the same canvas controls: scroll the wheel to zoom around the pointer, left-drag empty canvas to pan (middle-drag also pans), and Shift-drag to box-select. The zoom in, zoom out and fit buttons at the bottom left work as usual. These are a property of the editor, not of a workflow, so a new workflow needs nothing in its JSON. Do not add a per-workflow setting; the login and statement workflows both get them this way.
+
+The controls come from `~/agent_blocks/adws/n8n_bridge/patch_canvas_mouse.py`, run before every n8n start by the drop-in `~/.config/systemd/user/adw-n8n.service.d/canvas-mouse.conf` (source: `~/agent_blocks/adws/n8n_bridge/systemd/adw-n8n.service.d/`). It is pinned to editor 2.50.6 and refuses any other version, so an n8n upgrade needs the patch checked against the new bundle.
+
+Check it on a machine:
+
+```bash
+systemctl --user cat adw-n8n | grep canvas-mouse
+curl -s http://127.0.0.1:5678/assets/useWorkflowDocumentRenderData-430mROWD.js | grep -c 'pan-on-scroll":!1'   # 1 = on
+```
+
+On a new machine, copy the drop-in, then `systemctl --user daemon-reload && systemctl --user restart adw-n8n`, and hard-refresh open editor tabs (Ctrl+Shift+R). The Form Trigger page that opens for "Pick Month" is an ordinary web page, not a canvas, so browser zoom (Ctrl + wheel) applies there.
+
+## Object Debugger (standard for every workflow)
+
+Every workflow must show up in the shared Object Debugger
+(`https://desktop-2obsqmc.tailb8fc54.ts.net:8790/object-debugger.html`). Nothing in the workflow JSON does this.
+SQMC's `n8n-object-trace@BATI` unit reads BATI's n8n over SSH and mirrors node names, statuses, timings and ADW ids
+(never payloads) into the debugger. It only mirrors workflows it is told about, so a new workflow needs two edits:
+
+1. Add its id and title to `ALLOWED` in `agent_blocks/lancedb_memory/object_trace/adapters/n8n_history.py`
+   (on BATI and on SQMC). A new result word a node returns goes in `OUTCOMES` there too.
+2. On SQMC, add the id to `N8N_TRACE_ARGUMENTS` in `~/.config/n8n-object-trace/BATI.env`, then
+   `systemctl --user restart n8n-object-trace@BATI`.
+
+Check: `curl -s "http://127.0.0.1:8790/api/adw-sequence?run=n8n:bati:<execution id>"` on SQMC lists the run.
+
+## Cashy Bank of America statement (BATI)
+
+`cashy-bofa-statement.json` (workflow id `CsBofaStmtBATI01`) downloads one month's statement PDF after the login workflow has signed in. It uses the same adapter and the same session (`bati-bofa`), so run **Cashy Bank of America Login (BATI)** first, then this. It is inactive and started by hand, like the login workflow. Its steps run `adw_cashy_get_statement.py` and `adw_cashy_click_number.py` from `~/agent_blocks/adws`, so each keeps its ADW id and run record.
+
+**To run it:** open the workflow and click **Execute workflow**. A form opens in a new tab with a **Month** dropdown (the last 24 months, newest first, moving with today's date); pick one and submit.
+
+| Node | What happens |
+| --- | --- |
+| `Pick Month` | An n8n Form Trigger with the Month dropdown. |
+| `Statement Request` | The selected month and the signed-in session. This workflow requests Adv Plus Banking ending in 1729. |
+| `still_signed_in` | Cashy reads the bank tab once with her page reader. A sign-out link is `signed_in`; a sign-in form is `signed_out`; anything else, such as the post-login offers page, is `unclear`. Banks sign people out when idle. |
+| `Still Signed In?` | Only `signed_out` (or Chrome not readable) goes to **Sign In First**. `unclear` goes on, because a signed-in session can sit on a page with no sign-out link. |
+| `get_statement` | Cashy opens the account from the overview, opens Statements & Documents, and verifies the account and statement date on the download card. She checks the PDF and saves it under Windows `Downloads\BrowserRecorder`. |
+| `After get_statement` | `downloaded` (task `completed`) goes to **Statement Downloaded**, which carries `file`, `path` and Cashy's message. `needs a choice` (several links match the month) goes to **Which Statement?**. `sign in again` goes to **Sign In First**. Anything else goes to **Statement Failed** with Cashy's message. |
+| `Which Statement?` | A form lists the matching links; give the number of the right one. Gives up after 10 minutes (**Statement Not Finished**). |
+| `choose_statement` | Cashy presses that option and finishes the download. The answer goes back through `After get_statement`. |
+
+The adapter sends `--actor n8n` and fixes the bank, so nothing from n8n can approve a payment or transfer. A request body that names anything but `session`, `period`, `account` and `again` (or `number` for the choice) is refused with a 400 before any ADW runs.
+
+If Cashy cannot verify a statement for the selected account and month, **Statement Failed** shows the reason.
